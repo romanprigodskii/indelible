@@ -20,7 +20,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Ubuntu 26.04 (now ubuntu-latest) has no setup-python build for 3.9.
+        # Keep testing our oldest supported Python on an available image.
+        os: [ubuntu-24.04, macos-latest, windows-latest]
         python: ["3.9", "3.13"]
     defaults:
       run:

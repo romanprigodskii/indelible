@@ -7,6 +7,7 @@
 - Create `AGENTS.md` routing beside the canonical `CLAUDE.md` in new workspaces and live/paused subjects. Add `instructions` to backfill older workspaces, preserve existing text, back up changed adapters and reject broken markers before writing.
 - Add standalone ChatGPT/manual instructions with a complete portable Markdown record, diagnostic-first sessions, cold rechecks and dated mistake reviews. Manual results remain `[unverified]`; automatic pack/unpack, hidden generated keys without a builder and cross-chat storage are not claimed.
 - Document installation, host limitations and provider handling of uploaded records. Extend regression tests to cover adapters, packaging, versions and the privacy check's narrowly allowed manifest identity fields.
+- Pin Linux CI to Ubuntu 24.04, which still provides Python 3.9, after the `ubuntu-latest` migration to 26.04 broke interpreter setup.
 
 All notable changes to this project are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
