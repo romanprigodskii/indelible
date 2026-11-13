@@ -1,0 +1,4 @@
+interface:
+  display_name: "Indelible"
+  short_description: "Self-study with cold rechecks and spaced review"
+  default_prompt: "Use $indelible to set up my study or start my next session."

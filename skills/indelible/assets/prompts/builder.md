@@ -2,7 +2,7 @@
 
 The prompt for the builder subagent, which writes one sheet and its answer key so that no answer ever enters the main conversation.
 
-**Main conversation:** launch it with the Agent tool, in the foreground, with this prompt: "Read `<SKILL_DIR>/assets/prompts/builder.md` and follow it exactly. Inputs:" followed by the inputs below, filled in. Read only the one line it returns (`references/sheets.md` §6), and issue the sheet yourself at hand-over. Everything from "You are the builder" on is addressed to the builder.
+**Main conversation:** launch it with the host's isolated agent tool (Agent/Task or `spawn_agent`, fresh context where supported), and wait for its result, with this prompt: "Read `<SKILL_DIR>/assets/prompts/builder.md` and follow it exactly. Inputs:" followed by the inputs below, filled in. Read only the one line it returns (`references/sheets.md` §6), and issue the sheet yourself at hand-over. Everything from "You are the builder" on is addressed to the builder.
 
 **Contents:** Inputs · You may read · You write · The spec · The answers file · Writing rules · What the templates print · Don'ts · The checker · Commands, in order · Return exactly one line · Manual mode · Example
 

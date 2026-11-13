@@ -91,9 +91,9 @@ Detect from the tool list alone: names, descriptions and schemas. Make no connec
   3. Then the new-skill sheet: read it, close it, do the drills.
   4. Photograph your answers for marking.
   Short on time: do the recheck only; it's the part that can't move.
-  Start: open Claude in ~/Study and say "start ielts"
+  Start: open your assistant in ~/Study and say "start ielts"
   ```
-  A solo block's card has no "open Claude" step and ends "On your own: your sheets are in ~/Study/ielts/sheets. Send photos of your answers at your next session."
+  A solo block's card has no "open your assistant" step and ends "On your own: your sheets are in ~/Study/ielts/sheets. Send photos of your answers at your next session."
 - **A card that breaks these rules.** If a card names a recheck's topic or quotes a rule, don't write it. Log `ind ledger add defect --subject S --category contamination --what "card named the recheck topic" --fix-type script --fix "<what the diff must change>"`, then tell the learner that item waits.
 
 ## 5. Providers
@@ -132,7 +132,7 @@ Detect from the tool list alone: names, descriptions and schemas. Make no connec
 
 **None**
 - `ind plan week` prints the week and writes `views/week.md`, and the brief shows the next block.
-- Say once that this relies on the learner opening Claude.
+- Say once that this relies on the learner opening their assistant.
 
 ## 6. Reminders
 

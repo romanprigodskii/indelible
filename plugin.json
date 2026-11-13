@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "indelible",
+  "version": "0.1.7",
+  "description": "A self-study tutor: diagnostics, closed-sheet sessions, cold rechecks, spaced mistake review and calendar planning. Works with Claude, ChatGPT Work and Codex; ordinary chats use manual records.",
+  "author": { "name": "romanprigodskii", "url": "https://github.com/romanprigodskii" },
+  "homepage": "https://github.com/romanprigodskii/indelible",
+  "repository": "https://github.com/romanprigodskii/indelible",
+  "license": "MIT OR Apache-2.0",
+  "keywords": ["learning", "self-study", "spaced-repetition", "exam-prep", "tutor"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Indelible",
+        "shortDescription": "Self-study with cold rechecks and an honest record",
+        "longDescription": "Plan your study, practise on closed sheets, review mistakes and check what survives two days later. Full file mode needs Python, a lasting folder and an isolated sheet builder. Without them, use a portable manual record.",
+        "category": "Productivity",
+        "capabilities": ["Read", "Write"],
+        "defaultPrompt": ["Use Indelible to set up my study.", "Use Indelible to start my study session."]
+      }
+    }
+  }
+}

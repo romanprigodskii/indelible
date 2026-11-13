@@ -28,7 +28,7 @@ What it checks:
 2. Allowlist. The maintainer's handle may appear only in:
    - README.md: the credit line, exactly, and the plugin-marketplace install
      command;
-   - .claude-plugin/*.json: the author and owner fields, and the homepage and
+   - plugin.json and .claude-plugin/*.json: the author and owner fields, and the homepage and
      repository fields that carry the same handle.
    The handle is read from .claude-plugin/plugin.json (author.name), so this
    script never contains it.
@@ -65,13 +65,14 @@ README_REL = "README.md"
 
 CREDIT_TEMPLATE = "Designed and field-tested by [@{h}](https://github.com/{h})."
 INSTALL_TEMPLATE = "claude plugin marketplace add {h}/indelible"
+OPENAI_INSTALL_TEMPLATE = "codex plugin marketplace add {h}/indelible"
 HANDLE_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 ALLOW_PREFIX = "allow:"
 IDENTITY_PREFIX = "identity:"
 NOREPLY_EMAIL_RE = re.compile(r"^(?:[0-9]+\+)?[A-Za-z0-9-]+(?:\[bot\])?@users\.noreply\.github\.com$", re.I)
 SERVICE_IDENTITIES = {("github", "noreply@github.com")}
 
-# JSON keys under .claude-plugin/ whose values may carry the handle.
+# Manifest identity fields whose values may carry the public maintainer handle.
 PLUGIN_KEYS_RE = re.compile(r'"(author|owner|homepage|repository)"\s*:')
 
 SHINGLE_WORDS = 8
@@ -204,7 +205,7 @@ def _mask(line, tokens):
 
 def is_plugin_json(rel):
     parts = rel.split("/")
-    return len(parts) == 2 and parts[0] == ".claude-plugin" and parts[1].endswith(".json")
+    return rel == "plugin.json" or (len(parts) == 2 and parts[0] == ".claude-plugin" and parts[1].endswith(".json"))
 
 
 def allowlist_mask(rel, lines, handle):
@@ -217,7 +218,8 @@ def allowlist_mask(rel, lines, handle):
     if not tokens:
         return lines
     if rel == README_REL:
-        exact = {CREDIT_TEMPLATE.format(h=handle), INSTALL_TEMPLATE.format(h=handle)}
+        exact = {CREDIT_TEMPLATE.format(h=handle), INSTALL_TEMPLATE.format(h=handle),
+                 OPENAI_INSTALL_TEMPLATE.format(h=handle)}
         return [_mask(l, tokens) if l.strip() in exact else l for l in lines]
     if is_plugin_json(rel):
         out = []

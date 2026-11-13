@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.7] - 2026-11-13
+
+- Add portable OpenAI plugin packaging, a repository marketplace and Codex skill metadata while retaining the Claude plugin.
+- Adapt runtime selection to actual Python, storage and isolated-builder capabilities in Claude Code, ChatGPT Work and Codex. Resolve script paths from the installed skill rather than requiring Claude environment variables; preserve existing CLI and data schemas.
+- Create `AGENTS.md` routing beside the canonical `CLAUDE.md` in new workspaces and live/paused subjects. Add `instructions` to backfill older workspaces, preserve existing text, back up changed adapters and reject broken markers before writing.
+- Add standalone ChatGPT/manual instructions with a complete portable Markdown record, diagnostic-first sessions, cold rechecks and dated mistake reviews. Manual results remain `[unverified]`; automatic pack/unpack, hidden generated keys without a builder and cross-chat storage are not claimed.
+- Document installation, host limitations and provider handling of uploaded records. Extend regression tests to cover adapters, packaging, versions and the privacy check's narrowly allowed manifest identity fields.
+
 All notable changes to this project are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [0.1.6] - 2026-09-28

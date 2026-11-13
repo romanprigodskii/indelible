@@ -57,6 +57,9 @@ def register(subparsers):
     p.add_argument("--timezone", default=None, help="IANA time zone, e.g. Europe/Lisbon (default: detected)")
     p.set_defaults(func=cmd_init)
 
+    p = subparsers.add_parser("instructions", help="add or refresh AGENTS.md routing for an existing workspace")
+    p.set_defaults(func=cmd_instructions)
+
     p = subparsers.add_parser("subject", help="add or list subjects")
     sp = p.add_subparsers(dest="subject_cmd", metavar="<add|list>")
     a = sp.add_parser("add", help="create a subject folder and register it")
@@ -529,6 +532,55 @@ def root_claude_text():
     return text.replace("<skill>/scripts/indelible.py", script)
 
 
+AGENT_BEGIN = "<!-- indelible:agent:begin -->"
+AGENT_END = "<!-- indelible:agent:end -->"
+
+
+def agent_instructions_update(directory):
+    """Plan our routing block; learner facts stay in the existing CLAUDE.md.
+
+    Use different markers from the generated summaries so render/compact never
+    treat this small adapter as a second copy of the learner's record.
+    """
+    path = directory / "AGENTS.md"
+    old = fio.read_text(path) or ""
+    begin, end = old.find(AGENT_BEGIN), old.find(AGENT_END)
+    if ((begin == -1) != (end == -1) or (begin != -1 and end < begin)
+            or old.count(AGENT_BEGIN) > 1 or old.count(AGENT_END) > 1):
+        raise CheckFailed("Refused: incomplete or repeated indelible routing markers in %s. "
+                          "Repair the markers before retrying." % path)
+    block = AGENT_BEGIN + "\n" + wsmod.asset_text("agent-instructions.md").rstrip() + "\n" + AGENT_END
+    if begin != -1:
+        new = old[:begin] + block + old[end + len(AGENT_END):]
+    else:
+        new = old + ("\n\n" if old and not old.endswith("\n") else "\n" if old else "") + block + "\n"
+    return path, old, new
+
+
+def install_agent_instructions(directory):
+    path, old, new = agent_instructions_update(directory)
+    if new != old:
+        fio.write_text(path, new, backup=path.exists())
+        return True
+    return False
+
+
+def cmd_instructions(args):
+    ws = wsmod.from_args(args)
+    changed = []
+    with ws.lock():
+        # Legacy and shadow subjects continue to use their own hand-run rules.
+        roots = [ws.root] + [s.root for s in ws.subjects(states=("live", "paused"))]
+        # Validate every existing block before writing any file.
+        updates = [agent_instructions_update(directory) for directory in roots]
+        for path, old, new in updates:
+            if new != old:
+                fio.write_text(path, new, backup=path.exists())
+                changed.append(ws.rel(path))
+    _out("Agent instructions: " + (", ".join(changed) if changed else "already current"))
+    return 0
+
+
 def cmd_init(args):
     path = Path(args.path).expanduser()
     if not path.is_absolute():
@@ -545,6 +597,7 @@ def cmd_init(args):
     tz = args.timezone or detect_iana_tz()
     if args.timezone and not schema.TZ_RE.match(args.timezone):
         raise UsageError("--timezone must be an IANA name such as Europe/Lisbon (got %r)" % args.timezone)
+    agent_instructions_update(path)  # refuse malformed existing markers before creating data
 
     fio.ensure_dir(path)
     ws = wsmod.Workspace(path)
@@ -558,6 +611,7 @@ def cmd_init(args):
             kept_claude = True
         else:
             fio.write_text(ws.claude_md, root_claude_text(), backup=False)
+        install_agent_instructions(ws.root)
         gi = ws.root / ".gitignore"
         if not gi.exists():
             fio.write_text(gi, wsmod.asset_text("gitignore"), backup=False)
@@ -569,7 +623,7 @@ def cmd_init(args):
         fio.write_text(pf, str(ws.root) + "\n", backup=False)
 
     _out("Workspace created: %s" % ws.root)
-    _out("  indelible.json, CLAUDE.md, ledger.jsonl, plan/, views/, reviews/, inbox/, .indelible/")
+    _out("  indelible.json, CLAUDE.md, AGENTS.md, ledger.jsonl, plan/, views/, reviews/, inbox/, .indelible/")
     if kept_claude:
         _out("  Kept your existing CLAUDE.md unchanged. Add this line to it: "
              "\"This folder is an indelible study workspace: use the indelible skill and run its brief first.\"")
@@ -672,6 +726,8 @@ def cmd_subject_add(args):
     problems = schema.validate_subject(data)
     if problems:
         raise CheckFailed("Refused: subject.json would be invalid:\n" + "\n".join("  - " + p for p in problems))
+    if args.state in ("live", "paused"):
+        agent_instructions_update(subj.root)
 
     with ws.lock():
         cfg = ws.load_config(reload=True)
@@ -686,6 +742,8 @@ def cmd_subject_add(args):
         subj.save(data)
         if not subj.claude_md.exists():
             fio.write_text(subj.claude_md, _subject_claude_md(data, ws.today()), backup=False)
+        if args.state in ("live", "paused"):
+            install_agent_instructions(subj.root)
         entries = cfg.setdefault("subjects", [])
         prios = [s.get("priority") for s in entries if isinstance(s, dict) and isinstance(s.get("priority"), int)]
         live_before = [s for s in entries if isinstance(s, dict) and s.get("state", "live") == "live"]

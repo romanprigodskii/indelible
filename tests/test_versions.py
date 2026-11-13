@@ -1,9 +1,9 @@
-"""The version is written in four places, and a release bumps them together.
+"""A release bumps both plugin manifests, skill, CLI and changelog together.
 
-They are `.claude-plugin/plugin.json` ("version"), the SKILL.md frontmatter
+They are `plugin.json` and `.claude-plugin/plugin.json` ("version"), the SKILL.md frontmatter
 (metadata.version), `lib.VERSION` (printed by `indelible.py --version` and in
 every .ics PRODID) and the newest released heading in CHANGELOG.md. Release
-0.1.1 fixed a --version and a PRODID that still said 0.1.0, so all four are
+0.1.1 fixed a --version and a PRODID that still said 0.1.0, so all five are
 checked here, where every test run sees them, and not only in CI.
 """
 
@@ -40,9 +40,10 @@ def changelog_version():
 
 
 class Versions(unittest.TestCase):
-    def test_the_four_places_agree(self):
+    def test_the_five_places_agree(self):
         found = {
-            "plugin.json": plugin_version(),
+            ".claude-plugin/plugin.json": plugin_version(),
+            "plugin.json": json.loads((REPO_DIR / "plugin.json").read_text(encoding="utf-8"))["version"],
             "SKILL.md metadata.version": skill_version(),
             "lib.VERSION": VERSION,
             "CHANGELOG.md newest release": changelog_version(),

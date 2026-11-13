@@ -163,7 +163,7 @@ After the checklist passes and a yes, set `shadow` for about 3 sessions. The lea
 6. **First measurement.** Mastery starts with no evidence. In the first live week, offer a short unlabelled probe on the topics the hand-run record called solid ([measure.md](measure.md)).
 7. **Tell the learner where to go:**
    ```
-   From now on, open Claude in your Study folder and say "start stats". Your old folder is untouched. If you like, add a first line to its CLAUDE.md saying it's frozen, so it doesn't run by mistake.
+   From now on, open your assistant in your Study folder and say "start stats". Your old folder is untouched. If you like, add a first line to its CLAUDE.md saying it's frozen, so it doesn't run by mistake.
    ```
    Never edit that file yourself.
 

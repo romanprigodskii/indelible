@@ -21,11 +21,13 @@ The week after (19 to 24 Oct) is planned as a skeleton: three morning sessions a
 sample-workspace/
   indelible.json          her settings: time zone, study windows, sleep, session length, calendar
   CLAUDE.md               tells Claude this folder is a study workspace
+  AGENTS.md               routes Codex-compatible hosts to the same instructions
   ledger.jsonl            a to-do and a checkpoint safeguard
   plan/blocks.jsonl       the plan; plan/ics/ holds the calendar file made at setup
   views/week.md           this week (generated)
   ielts/
     CLAUDE.md             her notes for this subject
+    AGENTS.md             the same host adapter inside the subject folder
     subject.json          goal, date, exam format, topics, kinds of mistake, materials, checkpoint
     data/                 sessions, graded questions, mistakes, sheets and mastery
     views/                generated summaries: brief, progress, mistakes, log

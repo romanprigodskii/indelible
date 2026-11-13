@@ -80,7 +80,7 @@ What never goes on a sheet (the classmate device, a formula as a label or in a h
 A builder subagent writes every sheet that has answers, so no answer enters this conversation (Law 1).
 
 1. **Decide the brief, never the items,** with the inputs builder.md lists: what to serve (`ind due <s> --list`, BELIEFS DUE, or the topic being taught); the minutes (from `ind session open`, or the block); the block it will be sat in (built ahead: the next block, at whose start lint judges its recheck and mistake items); mastery (`ind topic show <s>`); access layout; for a new topic's theory at mastery 0–1, the diagnostic item it missed, if known ("prequestion from ielts-diagnostic-01 item 5"); in NOTES, the brief's MY RULES lines that start "builder:".
-2. **Launch it** with the Agent tool, in the foreground: "Read `<skill>/assets/prompts/builder.md` and follow it exactly. Inputs: …", with absolute paths.
+2. **Launch it** with the available isolated agent tool (Agent/Task or `spawn_agent`; [runtime.md](runtime.md)), and wait for its one-line result: "Read `<skill>/assets/prompts/builder.md` and follow it exactly. Inputs: …", with absolute paths. Use a fresh agent context where supported.
 3. **It runs** `ind sheet new` → `ind sheet lint` (at most 3 fix rounds) → `ind sheet build`, never issues, and returns one line: `ielts-cold-05 built: lint PASS, 5 questions, ~7 min, sheets/2026-10/ielts-cold-05.pdf`.
 4. **Read only that line,** never the sheet or its items; `; dropped …` names what was left out and why. During a sitting, the visible sheet may be read to point to a step for a hint ([session-teach.md](session-teach.md) §3).
 5. **Issue at hand-over,** with the path: `ind sheet issue <s> <id> --block <B>`, the session's block, the recheck's too (no `--block` in a session opened without one). It refuses a sheet over what the block's budget has left, or one L7 refuses then. Until then a sheet waits as `rendered`.
@@ -90,7 +90,7 @@ A builder subagent writes every sheet that has answers, so no answer enters this
 - **Never** edit `.indelible/specs/`, `.indelible/keys/` or `sheets/` by hand. **Sealed once issued:** `--replace` works only before; drop a wrong or seen sheet with `ind sheet void <s> <id> --reason "<why>"` and build a new id.
 - **When:** practice sheets ahead, after the close message ([close.md](close.md) §9); the 2-day recheck at the open, inside its window ([session-open.md](session-open.md) §2).
 - **Ids:** `<subject>-<type>-NN` (`ielts-cold-05`), a theory and its drills sharing a stem, `<subject>-<stem>-NN-<type>` (`ielts-headings-01-theory`, `ielts-headings-01-drills`); a new id takes the next free NN.
-- **No Agent tool:** keyed sheets can't be built safely; say so once, offer `external` pages from the learner's book, and label results `[unverified]`.
+- **No isolated agent tool:** keyed sheets can't be built safely; say so once, offer `external` pages from the learner's book, and label results `[unverified]`. Do not generate keys in the main conversation or claim that hiding a chat message seals them.
 
 ## 7. The checker: rules L1–L14
 
@@ -101,7 +101,7 @@ A builder subagent writes every sheet that has answers, so no answer enters this
 `ind sheet build <s> <id>` uses the backend `ind doctor` recorded, or tries **typst** (PDF), **Chrome, Chromium or Edge, headless** (PDF from the HTML), a **print-ready HTML page**, then **Markdown** on screen.
 
 - Files land in `<subject>/sheets/YYYY-MM/<id>.<ext>`, source beside them; `--format html` suits a phone (persona B), `--format md` an editor (persona D).
-- Hand-over: "Your 2-day recheck, sheet IELTS-07, is ready: sheets/2026-10/ielts-cold-05.pdf. Print it or open it on screen, and answer on paper." No printer: read on screen, answer in a notebook, first line the sheet code and the start time, then the answers numbered as on the sheet. A file that won't open: paste its text unchanged; a pasted theory sheet stays in the conversation, so its drills go in a new conversation (`/clear`) or a later session (Law 2).
+- Hand-over: "Your 2-day recheck, sheet IELTS-07, is ready: sheets/2026-10/ielts-cold-05.pdf. Print it or open it on screen, and answer on paper." Use a real downloadable or absolute file link on hosts that need it. No printer: read on screen, answer in a notebook, first line the sheet code and the start time, then the answers numbered as on the sheet. A file that won't open: paste its text unchanged; a pasted theory sheet stays in the conversation, so its drills go in a new conversation (Claude Code: `/clear`; ChatGPT/Codex: a new chat) or a later session (Law 2).
 - **Typed answers** (`format.answer_form` "typed": language subjects, persona B): an HTML or Markdown sheet whose rules box asks for one chat message per sheet, sent when the learner stops: numbered as on the sheet, each with its check, then the start and stop times and the Least-sure line. Nothing on it is discussed before then. Filed verbatim ([session-grade.md](session-grade.md) §2); a text file works too; a failure gate's three answers come as their own message, filed with `--asks`.
 
 ## 9. Keys

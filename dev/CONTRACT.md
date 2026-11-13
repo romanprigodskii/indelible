@@ -12,6 +12,7 @@ Privacy: this repository is public. Every example uses the synthetic learners Aâ
 - **More CLI jobs:** grading records, levels, sheet specs, the sheet checker (lint) and rendering, keys kept apart, evidence filing, plan blocks and their checks, calendar operations (diff and ack) plus `.ics` export, the ledger, stats, the weekly review and compaction.
 - **Sheet building by a builder subagent**, so answers never enter the main conversation.
 - **Tests** (unittest) and synthetic fixtures.
+- **Host adapters (v0.1.7):** portable OpenAI plugin packaging, a capability-based runtime, `AGENTS.md` routing to the canonical `CLAUDE.md`, and standalone manual-chat instructions. These do not add automated state-file pack/unpack or change learning schemas.
 
 **Deferred to v0.2 (do not build):**
 - skill-frontmatter hooks;
@@ -25,6 +26,7 @@ Privacy: this repository is public. Every example uses the synthetic learners Aâ
 
 ```
 .claude-plugin/plugin.json, marketplace.json
+plugin.json, .agents/plugins/marketplace.json  portable/OpenAI packaging
 skills/indelible/
   SKILL.md
   references/  teach.md session-open.md session-teach.md session-grade.md close.md measure.md
@@ -33,7 +35,8 @@ skills/indelible/
   scripts/lib/  __init__.py io.py dates.py ws.py schema.py learning.py
                 cmd_setup.py cmd_session.py cmd_brief.py cmd_learning.py cmd_grade.py
                 cmd_sheet.py lint.py render.py cmd_plan.py ics.py cmd_ledger.py cmd_stats.py
-  assets/workspace/   root-CLAUDE.md subject-CLAUDE.md indelible.json subject.json gitignore
+  assets/workspace/   root-CLAUDE.md subject-CLAUDE.md agent-instructions.md indelible.json subject.json gitignore
+  agents/openai.yaml
   assets/templates/   typ/sheet.typ  html/sheet.html  md/sheet.md   (one template per format; the sheet type switches sections)
   assets/prompts/builder.md
   assets/lists/sense_seed.txt
@@ -82,6 +85,7 @@ dev/CONTRACT.md  dev/privacy_grep.py  dev/hooks/pre-push (runs privacy_grep.py; 
 <ws>/
   indelible.json              learner-wide config (snapshot)
   CLAUDE.md                   <= 30 lines; routing line + generated section between markers
+  AGENTS.md                   routes Codex-compatible hosts to the shared CLAUDE.md
   ledger.jsonl                append-only: owed, decision, defect, override, hypothesis, status events
   plan/blocks.jsonl           snapshot: all subjects' blocks and obligations
   plan/ics/                   exported .ics files
@@ -91,6 +95,7 @@ dev/CONTRACT.md  dev/privacy_grep.py  dev/hooks/pre-push (runs privacy_grep.py; 
   .indelible/                 write.lock, quarantine.jsonl, backups/
   <subject-id>/
     CLAUDE.md                 <= 80 lines (template in assets/workspace/subject-CLAUDE.md)
+    AGENTS.md                 same routing adapter, for live and paused subjects
     subject.json              snapshot
     data/sessions.jsonl       append
     data/attempts.jsonl       append (one row per ask graded)
@@ -382,6 +387,7 @@ Invoke as `python3 <skill>/scripts/indelible.py <command> ...`. Every command ac
   - Sets `timezone` from `--timezone` (an IANA-shaped name such as `Europe/Lisbon`, or `UTC`; any other shape is exit 2, and a well-shaped name this computer can't load shows as the brief's TIME ZONE line), else the zone detected on the computer.
   - Refuses (exit 1) if `indelible.json` already exists.
   - With `--pointer`, it writes `~/.indelible/workspace`.
+- **`instructions`:** add or refresh `AGENTS.md` routing blocks at the workspace root and in live/paused subjects. New workspaces and subjects get these automatically. Learner notes and generated summaries remain in `CLAUDE.md`. Only the block between `indelible:agent:begin` and `indelible:agent:end` is replaced, with an existing changed file backed up to `.bak`. It is idempotent, skips legacy/shadow subjects, and validates all markers before writing; missing, reversed or repeated markers in an existing block are exit 1. No learning record changes.
 - **`subject add <id> --title T --profile P [--from subject.json] [--state live|shadow|legacy|paused]`**
   - Creates the subject tree and `subject.json`, taking values from `--from` where given.
   - Appends the subject to `indelible.json.subjects` with `--state` (default `live`).

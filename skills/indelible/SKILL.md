@@ -1,11 +1,11 @@
 ---
 name: indelible
-description: "Use when someone wants to learn, revise or prepare on their own over days or weeks (an exam, course final, certification, interview, language or programming skill): setting up study, starting, continuing or closing a study session, checking what is due, being tested on their material, having answers marked (photos or typed), reviewing their mistakes, or planning and rescheduling study time (their own revision timetable, a calendar), even if they never say \"study plan\". Also for a question on their subject in an indelible workspace (a folder with indelible.json). A strict tutor: onboarding, a diagnostic first, sheets read then closed, a 2-day cold recheck, spaced mistake review. In claude.ai chat or mobile: a limited manual mode. Not for: a single explanation, quiz or flashcard set with nothing to track, even before an exam; code review; work or meeting scheduling; marking other people's work; writing work the learner will hand in for assessment."
+description: "Use when someone wants to learn, revise or prepare on their own over days or weeks (an exam, course final, certification, interview, language or programming skill): setting up study, starting, continuing or closing a study session, checking what is due, being tested on their material, having answers marked (photos or typed), reviewing their mistakes, or planning and rescheduling study time (their own revision timetable, a calendar), even if they never say \"study plan\". Also for a question on their subject in an indelible workspace (a folder with indelible.json). A strict tutor: diagnostic first, closed sheets, 2-day cold rechecks, spaced mistake review. ChatGPT or Claude chat without lasting files: manual mode. Not for: a single explanation, quiz or flashcard set with nothing to track, even before an exam; code review; work or meeting scheduling; marking other people's work; writing work the learner will hand in for assessment."
 license: MIT OR Apache-2.0
-compatibility: "Python 3.9+ (standard library only) and a folder that lasts between conversations: Claude Code (Cowork with a shared folder is untested). claude.ai chat and mobile: a limited manual mode. Optional: typst or a Chromium browser for PDF sheets; a calendar or task connector."
+compatibility: "Full file mode: Python 3.9+ (standard library), a lasting learner-owned folder and an isolated builder; Claude Code, Codex, or ChatGPT Work with these capabilities. Cowork with a shared folder is untested. Other ChatGPT/Claude chats and mobile: manual mode. Optional: typst or Chromium for PDF sheets; a calendar connector."
 argument-hint: "[teach|session|close|status|ask|diagnose|mock|plan|reschedule|review|sync|migrate] [subject]"
 metadata:
-  version: "0.1.6"
+  version: "0.1.7"
   schema: "1"
 ---
 
@@ -13,12 +13,11 @@ Runs a learner's self-study the way a strict, organised tutor would. It measures
 
 ## Setup (every invocation, before anything else)
 
-1. **A lasting folder, before any script:** the record needs a folder of the learner's that lasts between conversations. Claude Code has one, and so does Cowork with a shared folder (the workspace inside it); claude.ai chat, the mobile app and other temporary sandboxes don't. If unsure, ask.
-   - Without one, say once, plainly: "indelible v0.1 keeps your record as files in a folder on your computer, and this chat can't keep that folder between conversations. It works in Claude Code, and should work in Cowork with a shared folder. Here I can run a limited manual mode: sheets as files you save, a record you keep and paste back next time, and every number marked [unverified]. Manual mode here, or would you rather switch?"
-   - Manual mode: follow "Without Python or a lasting folder" below. Never create a workspace in a temporary sandbox without first saying it will be lost.
-2. **The CLI.** `ind` below means `python3 "${CLAUDE_SKILL_DIR}/scripts/indelible.py"`.
+1. **Check the actual tools and storage, before any script.** Load [runtime.md](references/runtime.md) once per conversation. Full file mode needs Python 3.9+ and a learner-owned folder that lasts between conversations. ChatGPT Work and Codex may have these; a chat upload or temporary code sandbox alone is not lasting storage. Use available workspace context before asking.
+   - Without them, explain once: "Here I can use a manual study record that you save and bring back next time. Results will be [unverified]. Automatic file tracking needs a lasting folder and Python." Continue in manual mode unless the learner asks to switch; load [manual.md](references/manual.md). Never create a workspace in a temporary sandbox and imply it persists.
+2. **The CLI.** `ind` below means `python3 "<SKILL_DIR>/scripts/indelible.py"`, using this installed skill's absolute directory.
    - On Windows, use `py -3` instead of `python3`.
-   - Outside Claude Code, the path is the `scripts/` folder beside this file.
+   - Claude Code may supply `CLAUDE_SKILL_DIR`; other hosts need no such variable. Resolve the `scripts/` folder beside this file, never guess a cache path.
    - Before the first script call in a conversation, say once: "I'll run a small script that keeps your study record as files in a folder on your computer. It sends nothing over the internet."
 3. **The workspace.** Run `ind brief`. If it reports no workspace:
    - **A single answer, explanation or quiz wanted now,** even with an exam ahead: answer it directly, and add one line offering to set up study.
@@ -41,7 +40,7 @@ These apply in every command, for every learner. The references add detail but n
 3. **Cold first, no contamination.** The 2-day recheck opens the session. A sealed item is either graded or discussed, never both.
 4. **Plan in minutes.** Give a warning 10 minutes before the end, ask at the end, and allow at most one capped extension. Never issue a sheet over budget.
 5. **Close inside the session** with `ind session close`. Never write "tomorrow" or "later" without a dated to-do (`ind ledger add owed`).
-6. **Only the CLI writes data files.** Claude writes sheet specs (through the builder) and notes (through `ind note append`). Claude may also write the CLI's input files (a grades file, calendar results, a subject draft) and the learner-owned sections of a `CLAUDE.md`. At session open, read only CLI output (`ind brief`, the listings [session-open.md](references/session-open.md) §2 names, and the output of the commands the open runs), never the raw data or views.
+6. **Only the CLI writes data files.** The assistant writes sheet specs (through the builder) and notes (through `ind note append`). It may also write the CLI's input files (a grades file, calendar results, a subject draft) and the learner-owned sections of a `CLAUDE.md` (the shared notes file on every host). At session open, read only CLI output (`ind brief`, the listings [session-open.md](references/session-open.md) §2 names, and the output of the commands the open runs), never the raw data or views.
 7. **Calendar writes happen only after a preview and a yes,** or under a standing permission the learner granted. Move a block rather than delete it.
 8. **Every number carries its label:** `[measured]`, `[practice]`, `[published]` or `[mine]` (the full list, with `[self-report]` and `[unverified]`, is in [sheets.md](references/sheets.md) §11). Practice is never presented as measurement. Numbers from different instruments never share a trend.
 9. **Make the call, and let the learner override it.** When they do, log the override with a one-line prediction about specific items (`ind session override`), except a recheck moved to a later time: nothing is sat, so there is nothing to predict. Never ask them to predict a total. Ask one question at a time; an onboarding card (one topic, a few parts) counts as one.
@@ -112,18 +111,12 @@ If you are about to do any of these, stop and take the structural route instead.
 
 ## Surfaces
 
-- **Claude Code (terminal or desktop):** supported in v0.1: a lasting folder, the builder subagent and connectors.
+- **Claude Code, Codex and ChatGPT Work:** use file mode when lasting storage and Python are available; keyed sheets also require an isolated builder. Follow [runtime.md](references/runtime.md) for paths, workspace instructions and tool mapping. References that say "Claude" mean the current assistant; CLI values such as `--by claude` remain unchanged for schema compatibility.
 - **Cowork with a shared folder:** untested in v0.1; it should work like Claude Code, with the workspace inside the shared folder.
-- **claude.ai chat and the mobile app:** a limited manual mode only (setup step 1); full support is planned for v0.2.
+- **ChatGPT/claude.ai chat, mobile, or temporary sandboxes without lasting storage:** [manual.md](references/manual.md). This file is also a standalone prompt the learner can paste into a chat or project instructions. No automatic cross-chat persistence is promised.
 - **Without a calendar connector:** an `.ics` file (`ind cal ics`) or a table in `views/week.md`. The calendar never blocks a study session.
 - **Plain vocabulary** is the default: the learner sees "2-day recheck", "fixed", "to do" and "question" ([sheets.md](references/sheets.md) §12).
 
 ## Without Python or a lasting folder
 
-When `ind doctor` can't run (no Python 3.9+), say so once and offer a manual mode under the same laws (with no lasting folder, setup step 1 has offered it). Nothing enforces the laws here: keep them by hand.
-
-- **Sheets:** `external` pages from the learner's own book, and short probes asked in chat. With the Agent tool, the builder may write a sheet and its answers as two files, `<ws>/manual/<sheet>.md` and `<sheet>.answers.md`; open the answers only once the learner's answers are in (Law 1). With no Agent tool, build no sheet that needs a key; a theory sheet, which has none, may still be a file.
-- **Records:** one plain Markdown file per subject that the learner keeps (`<ws>/manual/<subject>-record.md`): date, what was taught, results, mistakes as wrong ideas (never the right answer), and their next dates, worked out by hand (recheck 44–72 h after teaching; mistakes after 1, 3, 7 and 21 days). Label every number `[unverified]`.
-- **No lasting folder:** give each sheet and the updated record as a file for the learner to save (never an answers file before the attempt is in), and say this chat won't keep them.
-- **Session open:** there is no brief. Ask the learner to paste or point to their record, and read only that.
-- **Calendar:** none written; say what is due and when in the close message.
+Load [manual.md](references/manual.md) and follow its portable record workflow. It preserves the tutoring method without claiming CLI enforcement, sealed generated keys, calendar writes or automatic storage. File-mode commands and numeric mastery levels are not simulated in chat.

@@ -2,9 +2,9 @@
 
 **Learning that survives the cold test.**
 
-`indelible` is a skill for Claude that runs your self-study like a strict, organised tutor. It interviews you once, plans backwards from your deadline, puts sessions in your calendar, teaches from sheets you read and then close, drills you on paper, re-tests everything cold two days later, and keeps an honest record of what you actually know.
+`indelible` is a skill for Claude, ChatGPT Work and Codex that runs your self-study like a strict, organised tutor. It interviews you once, plans backwards from your deadline, puts sessions in your calendar, teaches from sheets you read and then close, drills you on paper, re-tests everything cold two days later, and keeps an honest record of what you actually know.
 
-> **Status: v0.1 (early; built for Claude Code).** Expect rough edges, and please report them.
+> **Status: v0.1.7 (early).** Originally built for Claude Code, now adapted for ChatGPT Work and Codex. The Python tests cover the shared engine and workspace adapters; live model behaviour on each surface still needs testing.
 
 ## The method
 
@@ -21,11 +21,14 @@
 |---|---|
 | **Claude Code** (terminal, desktop app, IDE extensions) | Supported. v0.1 is built for Claude Code. |
 | **Cowork** | Should work when a folder on your computer is shared with it (your study folder goes inside that folder), but untested in v0.1. |
-| **claude.ai chat and the Claude mobile app** | Not supported in v0.1, because files don't persist between chats there. The skill says so and offers a limited manual mode: sheets and a record that you save yourself and paste back next time, with every number marked *unverified*. Full support is planned for v0.2 and isn't available yet. |
+| **ChatGPT Work and Codex with a lasting folder** | File mode uses the same Python engine and study folder. New keyed sheets need an isolated agent builder; without it, use your own book's exercises and keep results *unverified*. |
+| **Ordinary ChatGPT, claude.ai chat and mobile** | Manual mode: follow the [portable instructions](skills/indelible/references/manual.md), save the complete record at the end and bring it to the next chat. Every result is *unverified*. A temporary sandbox or a chat upload alone does not provide automatic file tracking. |
 
-The full mode needs Python 3.9 or later on the computer where Claude runs its commands (see Requirements below).
+File mode needs Python 3.9 or later where the assistant runs its commands. The runtime checks capabilities instead of assuming that a product name guarantees storage or tools.
 
-## Install
+<a id="install"></a>
+
+## Install in Claude Code
 
 In Claude Code, add the plugin:
 
@@ -36,7 +39,41 @@ claude plugin install indelible@indelible
 
 Or copy the `skills/indelible` folder from this repository into `~/.claude/skills/` (on Windows, `%USERPROFILE%\.claude\skills\`), so that you end up with `~/.claude/skills/indelible/SKILL.md`.
 
-**Requirements**
+## Install in ChatGPT Work or Codex
+
+The repository includes a portable `plugin.json`, an OpenAI marketplace at `.agents/plugins/marketplace.json`, and skill metadata in `agents/openai.yaml`. It keeps the Claude plugin packaging too.
+
+**Local skill (Codex-compatible hosts).** Copy `skills/indelible` into `~/.agents/skills/indelible` (on Windows, `%USERPROFILE%\.agents\skills\indelible`). Start a new chat in your lasting study folder and say:
+
+```text
+Use $indelible to set up my study.
+```
+
+**Plugin in the desktop app.** Add the repository marketplace, using a Codex CLI that supports plugin marketplaces:
+
+```sh
+codex plugin marketplace add romanprigodskii/indelible
+```
+
+Alternatively, add your cloned repository with `codex plugin marketplace add /absolute/path/to/indelible`. Restart the desktop app, open Plugins, choose the Indelible marketplace and install Indelible. In a new ChatGPT Work conversation, select it with `@` and ask to set up or start studying. Marketplace availability depends on the client and workspace. This repository is not automatically published to the public plugin directory. See the [official packaging guide](https://developers.openai.com/plugins/build/plugins) for the current installation routes.
+
+**Existing study folder.** Open the same folder in the new host; no data conversion is needed. Ask Indelible to run `instructions` once, or run:
+
+```sh
+python3 /absolute/path/to/skills/indelible/scripts/indelible.py --workspace /absolute/path/to/Study instructions
+```
+
+This adds `AGENTS.md` routing beside the existing `CLAUDE.md` at the root and in live or paused subjects. Learner notes stay in `CLAUDE.md` for both assistants. Text outside the managed routing block is preserved, and a changed existing `AGENTS.md` gets a `.bak` copy. Do not run concurrent study sessions against the same folder from different assistants.
+
+## Use in ordinary ChatGPT
+
+1. Open the [portable instructions](skills/indelible/references/manual.md), copy the file into a new chat or your ChatGPT project's instructions, and ask it to run Indelible. You can also attach the file and explicitly ask ChatGPT to follow it.
+2. Say, for example, "Help me prepare for my statistics final. I have 30 minutes today." It starts the short onboarding and diagnostic in your language.
+3. At the end, save the complete Markdown record it returns. Paste or attach the latest record when you resume. Ask "export my record" at any time.
+
+Manual mode preserves the tutoring sequence, cold rechecks, mistake reviews and dated next actions. It cannot enforce sealed generated keys, maintain an automatic database, send timer alerts between messages or write your calendar. It uses your external exercises or short probes; all results carry `[unverified]`. No API key is required. Full automated state-file import/export remains deferred.
+
+## Requirements for file mode
 
 - Python 3.9 or later. The scripts use the standard library only, so there is nothing to `pip install`.
 - Optional, for PDF sheets: [typst](https://typst.app), or Chrome, Chromium or Edge. Without either, sheets come as HTML or Markdown. The skill checks what you have during setup.
@@ -82,7 +119,7 @@ Say what you want in plain words. These examples come from the made-up learners 
 
 ## Commands
 
-You don't need to learn these: say what you want in plain words. You can also type `/indelible` followed by a command (`/indelible:indelible` when installed as a plugin).
+You don't need to learn these: say what you want in plain words. In Claude Code you can also type `/indelible` followed by a command (`/indelible:indelible` when installed as a plugin). In Codex use `$indelible`; in ChatGPT use the installed plugin's `@` menu or the portable instructions above.
 
 | Command | Say something like | What it does |
 |---|---|---|
@@ -117,7 +154,7 @@ A typical week from then on:
 ## Your data
 
 - **Plain files in a folder you choose.** Everything is kept as JSON, JSONL and Markdown files that you can open. Nothing is stored inside the skill's own folder.
-- **Nothing leaves your machine except what you approve for your calendar.** The scripts make no network calls, and a browser they start to print PDF sheets runs with its network access blocked. Calendar events are written only after you've seen them and said yes, unless you chose to let Claude move a missed session within 24 hours. For programming subjects, your own build tool may download your project's declared dependencies when Claude runs your tests. (Your conversation with Claude is handled like any other Claude Code conversation.) Details: [PRIVACY.md](PRIVACY.md).
+- **The scripts make no network calls.** A browser they start to print PDF sheets runs with its network access blocked. Calendar events are written only after you've seen them and said yes, unless you chose to let the assistant move a missed session within 24 hours. Your conversation, uploaded records and files read by the assistant are processed by the provider of the host you use (OpenAI or Anthropic). For programming subjects, your own build tool may download your project's declared dependencies when your tests run. Details: [PRIVACY.md](PRIVACY.md).
 - **Answer keys stay hidden until you've attempted a sheet.** Keys are sealed in a separate folder when a sheet is built, and they open only after your attempt (a photo or your typed answers) is filed.
 - **Deleting.** Your record is plain files in one folder, and deleting that folder removes it all. Deleting just one subject's folder removes most of that subject, but in v0.1 some traces stay in shared files; [PRIVACY.md](PRIVACY.md#deleting-your-data) explains. The scripts never delete your data on their own. A `forget` command that previews what it removes is planned for v0.2 and isn't available yet.
 - **Optional local history.** You can keep the folder under git; the `.gitignore` it comes with keeps answer keys, your answers, photos of your work and the inbox out of it.
@@ -134,7 +171,7 @@ Everything the plugin's scripts do is readable source in this repository, and th
   - Otherwise, an installed Chrome, Chromium or Edge in headless mode, to print a sheet to PDF. It runs with a throwaway profile that is deleted afterwards and a mock keychain, so it never touches your saved passwords or your system keychain. Its network access is blocked: its background services (updates, sync, safe-browsing lists) are switched off, all its traffic goes to a proxy address that doesn't exist, and no host name resolves. The page it prints is a local file with no external fonts, scripts or images. (When run as root on Linux, as in a container, it adds the `--no-sandbox` flag that Chromium needs there.)
   - `sips` (built into macOS) or `heif-convert` (elsewhere, if installed), to turn iPhone HEIC photos into JPEG.
   - When `doctor` checks your setup, it makes a one-page test PDF with typst and with the browser, if it finds them, in a temporary folder that it then deletes.
-- **Inside Claude:** a helper agent (a subagent) writes each practice sheet and its answer key to files, so the answers never pass through your chat. If you choose local history at setup, Claude runs `git init` in your study folder and never adds a remote.
+- **An isolated helper agent** writes each practice sheet and its answer key to files, so the answers never pass through your chat. The host must provide this capability; without it, use external exercises. If you choose local history at setup, the assistant runs `git init` in your study folder and never adds a remote.
 - **Programming subjects only:** to mark your code, Claude copies your files to a temporary folder, adds the hidden tests and runs them with your own compiler or test tool (for example `cargo test`) under a 60-second limit. When the helper agent builds a programming sheet, it runs its own reference solution and tests the same way, in a temporary folder of its own, to check the answer key. Your project is never changed. Your tool may download the dependencies your project declares, as it would if you ran it yourself.
 - **`migrate` (importing a study folder you've been running by hand):** v0.1 has no script command for it. Claude runs two short Python programs written out in [`references/migrate.md`](skills/indelible/references/migrate.md): one copies the files you name into your study folder and records a SHA-256 hash of each, and one checks the copies against those hashes. To read a mistakes file that also holds the right answers, Claude writes a few lines of Python that print it with the answers replaced by `[hidden]`. Your original folder is only read, never changed.
 
@@ -146,6 +183,7 @@ Everything the plugin's scripts do is readable source in this repository, and th
   - The scripts create one only where none exists. After that, they change only the part between the `indelible:begin` and `indelible:end` markers, each time the summaries are refreshed. If your study folder already had a `CLAUDE.md`, your text stays as it is and that marked part is added at the end.
   - The brief reads your notes back from each subject's `CLAUDE.md`. The scripts read no other `CLAUDE.md`: nothing in `~/.claude`, and nothing in your other projects. (When you ask to import a study folder you've been running by hand, Claude reads that folder's own `CLAUDE.md` as part of the import.)
   - The top-level one names the full path of the script, so a Claude session without the skill can still run the brief. That path can go out of date when the plugin updates; the skill itself doesn't depend on it.
+- **`AGENTS.md` routing files** in the same folders, for Codex-compatible hosts. They point to the shared `CLAUDE.md` rather than copying learner notes. Only the `indelible:agent:begin` / `indelible:agent:end` block is managed; existing text outside it stays intact. `instructions` adds them to older workspaces. Legacy and shadow subjects are skipped.
 - **A one-line pointer file, `~/.indelible/workspace`,** holding your study folder's path, so Claude can find it from any folder. Setup writes it (`indelible.py init --pointer`) after you say yes to the setup summary. You can delete it; Claude then finds your study folder when you open Claude in it.
 - **Temporary files** in your computer's temp folder:
   - the browser's throwaway profile while it prints a sheet, and `doctor`'s test PDFs, both deleted straight away by the scripts;
@@ -191,7 +229,7 @@ Everything the plugin's scripts do is readable source in this repository, and th
 - **Security problems:** please report them privately, as described in [SECURITY.md](SECURITY.md).
 - **Privacy:** [PRIVACY.md](PRIVACY.md) explains what data exists, where it lives and how to delete it.
 
-indelible is an independent open-source project. It is not made, endorsed or supported by Anthropic.
+indelible is an independent open-source project. It is not made, endorsed or supported by Anthropic or OpenAI.
 
 [issues]: ../../issues
 
