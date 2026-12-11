@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.8] - 2026-12-11
+
+- **LaTeX sheets.** `sheet build` now tries LaTeX first (`tectonic`, `xelatex` or `lualatex`), before typst and the browser. The new `tex/sheet.tex` template sets sheets in Times with real fractions, integrals and roots, quiet shaded boxes in place of black frames, displayed formulas boxed in theory, a warm colour for warnings and a "page X of Y" footer. Builds run with shell escape off, tectonic with `--untrusted --only-cached` and MiKTeX with its installer off, so a build never downloads anything.
+- **Maths markup.** Any text the learner reads may hold LaTeX maths, `$...$` inline and `$$...$$` displayed ("$5 and $10" stays text; `\$` is a literal dollar). LaTeX typesets it; HTML and typst print a Unicode reading (`1/(3x³)`); Markdown keeps the source. Theory and item text may also hold `| a | b |` tables. builder.md writing rule 14 says how to write both.
+- **Lint L15 (maths markup):** every `$$` closed, no `\(` `\[` left to print as text, balanced braces, and no maths command that reads or writes a file, defines anything or reaches the engine. L4, L8 and W5 read maths as the learner sees it; L8 reads the source too.
+- **`doctor` offers tectonic.** With no working LaTeX engine, its new `latex` field (and `LaTeX` line) gives an install command for the computer's package manager, or a one-time package warm-up when tectonic is there but hasn't fetched them. Doctor runs neither: at setup Claude asks once and runs them only after the learner's yes (teach.md section 7). A working engine records `latex` as the backend.
+
 ## [0.1.7] - 2026-11-13
 
 - Add portable OpenAI plugin packaging, a repository marketplace and Codex skill metadata while retaining the Claude plugin.

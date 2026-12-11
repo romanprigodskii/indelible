@@ -5,7 +5,7 @@ license: MIT OR Apache-2.0
 compatibility: "Full file mode: Python 3.9+ (standard library), a lasting learner-owned folder and an isolated builder; Claude Code, Codex, or ChatGPT Work with these capabilities. Cowork with a shared folder is untested. Other ChatGPT/Claude chats and mobile: manual mode. Optional: typst or Chromium for PDF sheets; a calendar connector."
 argument-hint: "[teach|session|close|status|ask|diagnose|mock|plan|reschedule|review|sync|migrate] [subject]"
 metadata:
-  version: "0.1.7"
+  version: "0.1.8"
   schema: "1"
 ---
 

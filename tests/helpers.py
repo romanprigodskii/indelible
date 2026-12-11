@@ -39,6 +39,10 @@ if str(CLI.parent) not in sys.path:
 # every run. Opt in with INDELIBLE_TEST_BROWSER=1 (inherited by CLI subprocesses).
 if not os.environ.get("INDELIBLE_TEST_BROWSER"):
     os.environ["INDELIBLE_NO_BROWSER"] = "1"
+# Nor a real LaTeX engine through the CLI: a build stays fast and the same on every computer.
+# The LaTeX tests call compile_latex directly. Opt in with INDELIBLE_TEST_LATEX=1.
+if not os.environ.get("INDELIBLE_TEST_LATEX"):
+    os.environ["INDELIBLE_NO_LATEX"] = "1"
 
 def _has_tz_database():
     """True when zoneinfo can load IANA zones (Windows needs the optional tzdata package)."""
@@ -70,6 +74,8 @@ def base_env():
         ("LOCALAPPDATA", os.environ.get("LOCALAPPDATA")),
         ("INDELIBLE_NO_BROWSER", os.environ.get("INDELIBLE_NO_BROWSER")),
         ("INDELIBLE_TEST_BROWSER", os.environ.get("INDELIBLE_TEST_BROWSER")),
+        ("INDELIBLE_NO_LATEX", os.environ.get("INDELIBLE_NO_LATEX")),
+        ("INDELIBLE_TEST_LATEX", os.environ.get("INDELIBLE_TEST_LATEX")),
     )
     return {name: value for name, value in pairs if value is not None}
 

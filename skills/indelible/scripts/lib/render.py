@@ -1,8 +1,9 @@
-"""Sheet rendering: one visible sheet spec -> HTML, typst or Markdown, and the PDF backends.
+"""Sheet rendering: one visible sheet spec -> LaTeX, HTML, typst or Markdown, and the PDF backends.
 
 The renderer chain (CONTRACT section 7.4) is::
 
-    typst  ->  Chrome/Chromium/Edge headless printing the HTML to PDF  ->  HTML  ->  Markdown
+    LaTeX (tectonic, xelatex or lualatex)  ->  typst  ->
+    Chrome/Chromium/Edge headless printing the HTML to PDF  ->  HTML  ->  Markdown
 
 ``sheet build`` uses the backend recorded by ``doctor`` first, then tries the
 chain in order. A backend that fails moves on to the next one automatically.
@@ -13,11 +14,14 @@ to this module, so nothing it writes can contain an answer.
 Public API::
 
     detect_backends(quick=False) -> [{"name","found","ok","detail","path"}, ...]
-        one row per backend checked, in chain order (typst, the LaTeX engines,
+        one row per backend checked, in chain order (the LaTeX engines, typst,
         chrome, html, md). ``ok`` is the result of a real test compile of the
         shipped template (``quick`` only checks that the program exists).
-    working_backends(quick=False) -> ["typst", "chrome", "html", "md"] (the ok ones)
-    render_html(spec, **ctx) / render_typst(spec, **ctx) / render_markdown(spec, **ctx) -> str
+    working_backends(quick=False) -> ["latex", "typst", "chrome", "html", "md"] (the ok ones)
+    latex_setup(platform=None) -> {"engine", "install", "how", "warmup"}: what doctor offers
+        when no LaTeX engine works (an install command, never run by the scripts)
+    render_latex(spec, **ctx) / render_html(spec, **ctx) / render_typst(spec, **ctx)
+        / render_markdown(spec, **ctx) -> str
     render_sheet(spec, out_dir, base, fmt=None, preferred=None, **ctx)
         -> {"backend", "files": [primary, source?], "notes": [...]}
     visible_texts(spec) -> [str]   every learner-visible string the spec produces (lint L8)
@@ -39,6 +43,21 @@ Code: item text and theory bodies may hold fenced code blocks (lines between
 monospace font with their indentation: ``<pre><code>`` in HTML, fenced
 blocks and spans in Markdown, raw blocks in typst.
 
+Maths: any visible text may hold LaTeX maths, ``$...$`` inline and ``$$...$$``
+displayed, on one line (never inside code). An opening ``$`` is followed by a
+non-space and a closing one follows a non-space and is not followed by a
+digit, so "$5 and $10" stays text; ``\\$`` is a literal dollar. The LaTeX
+backend typesets it; HTML and typst print a Unicode reading of it
+(``math_text``: ``\\frac{1}{3x^{3}}`` -> ``1/(3x³)``); Markdown keeps the
+``$...$`` source. ``math_problem`` refuses commands that read or write files,
+redefine anything or reach the engine (lint L15); the renderer prints such
+maths as text. In a theory section, a paragraph of displayed maths only is
+set in a shaded box.
+
+Tables: a paragraph whose every line starts and ends with ``|`` is a table;
+a ``|---|---|`` second line makes the first line its header. Cells may hold
+maths and code spans; ``\\|`` is a literal bar.
+
 An item's optional ``scaffold`` prints working lines (a list of labels, each
 with a line to write on) or an empty table (``{"columns": [...], "rows": N}``)
 between its text and its first box: a place for each step the learner is to
@@ -49,7 +68,11 @@ Answer boxes are sized from the question's ``answer_form`` (``letter``,
 box, e.g. a code task answered in the editor), or its label ("letter",
 "number", "one word", "TRUE / FALSE / NOT GIVEN"), else from the layer.
 
-Python 3.9+, standard library only. Unicode maths only (no LaTeX) in v0.1.
+LaTeX engines run with no shell escape and, for tectonic, only its local
+package cache (``-C``), so a build never downloads anything. Fetching the
+packages once is the learner's step, offered by doctor (``latex_setup``).
+
+Python 3.9+, standard library only.
 """
 
 import html as _html
@@ -66,11 +89,17 @@ from string import Template
 from lib import TEMPLATES_DIR, dates, schema
 from lib import io as fio
 
-BACKENDS = ("typst", "chrome", "html", "md")
-PDF_BACKENDS = ("typst", "chrome")
+BACKENDS = ("latex", "typst", "chrome", "html", "md")
+PDF_BACKENDS = ("latex", "typst", "chrome")
 LATEX_ENGINES = ("tectonic", "xelatex", "lualatex")
 FORMATS = ("pdf", "html", "md")
 RENDER_TIMEOUT_S = 60
+# tectonic's first build of a sheet may fetch nothing (-C) but still lays out its format file.
+LATEX_TIMEOUT_S = 120
+LATEX_NOT_CACHED = "its LaTeX packages are not downloaded yet"
+# What tectonic says when a file it needs isn't in its cache (it never downloads under -C).
+TECTONIC_MISSING = ("failed to open input file", "not in the cache", "only-cached", "not loadable",
+                    "could not locate a virtual/physical font", "unable to generate pk font", "not found")
 
 # Chrome/Chromium/Edge flags that keep a headless print off the network. A fresh
 # profile otherwise starts the browser's own background traffic at once (component
@@ -198,13 +227,15 @@ def date_line(d):
 
 def segments(text):
     """Text -> blocks: ``{"kind": "p", "lines": [...]}`` paragraphs (split on blank
-    lines) and ``{"kind": "code", "lang": str, "text": str}`` fenced code blocks,
-    whose lines keep their indentation and blank lines."""
+    lines), ``{"kind": "code", "lang": str, "text": str}`` fenced code blocks,
+    whose lines keep their indentation and blank lines, and
+    ``{"kind": "table", "header": bool, "rows": [[cell, ...], ...]}`` tables
+    (a paragraph of ``| a | b |`` lines; module docstring)."""
     out, para, code, fence, lang = [], [], [], None, ""
 
     def flush():
         if para:
-            out.append({"kind": "p", "lines": list(para)})
+            out.append(_table_block(para) or {"kind": "p", "lines": list(para)})
             del para[:]
 
     for raw in _s(text).split("\n"):
@@ -245,6 +276,476 @@ def split_code_spans(line):
     if pos < len(line):
         parts.append((False, line[pos:]))
     return parts or [(False, "")]
+
+
+# ==========================================================================
+# Maths: $...$ and $$...$$ (see the module docstring)
+# ==========================================================================
+
+def math_ranges(text):
+    """``[(start, end, kind, source)]`` for each maths span in one line of text (no code
+    spans in it): kind ``math`` for ``$...$``, ``display`` for ``$$...$$``."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "$":
+            if text.startswith("$$", i):
+                j = i + 2
+                while j < n and not text.startswith("$$", j):
+                    j += 2 if text[j] == "\\" else 1
+                if j < n and text[i + 2:j].strip():
+                    out.append((i, j + 2, "display", text[i + 2:j].strip()))
+                    i = j + 2
+                    continue
+                i += 2
+                continue
+            if i + 1 < n and not text[i + 1].isspace():
+                k = i + 1
+                while k < n and text[k] != "$":
+                    k += 2 if text[k] == "\\" else 1
+                if (k < n and k > i + 1 and not text[k - 1].isspace() and not text.startswith("$$", k)
+                        and not (k + 1 < n and text[k + 1].isdigit())):
+                    out.append((i, k + 1, "math", text[i + 1:k]))
+                    i = k + 1
+                    continue
+        i += 1
+    return out
+
+
+def split_math(text):
+    """One line of text (no code spans) -> ``[(kind, text)]``, kind ``text``, ``math`` or
+    ``display``. ``\\$`` in the text parts becomes ``$``."""
+    parts, pos = [], 0
+    for start, end, kind, src in math_ranges(text):
+        if start > pos:
+            parts.append(("text", text[pos:start].replace("\\$", "$")))
+        parts.append((kind, src))
+        pos = end
+    if pos < len(text):
+        parts.append(("text", text[pos:].replace("\\$", "$")))
+    return parts or [("text", "")]
+
+
+def inline_parts(line):
+    """A line -> ``[(kind, text)]``: ``code`` spans first, then maths in what is left."""
+    out = []
+    for is_code, t in split_code_spans(line):
+        if is_code:
+            out.append(("code", t))
+        else:
+            out.extend(p for p in split_math(t) if p != ("text", ""))
+    return out or [("text", "")]
+
+
+def has_math(text):
+    """True when the text (outside code) holds a $...$ or $$...$$ span."""
+    for blk in segments(text):
+        if blk["kind"] == "code":
+            continue
+        lines = blk["lines"] if blk["kind"] == "p" else [c for row in blk["rows"] for c in row]
+        if any(k in ("math", "display") for ln in lines for k, _ in inline_parts(ln)):
+            return True
+    return False
+
+
+# Environments maths may use, and commands it may not: anything that reads or writes a file,
+# defines or redefines, changes category codes or reaches the engine. Text outside maths is
+# always escaped, so these lists only guard the inside of $...$.
+MATH_ENVS = ("matrix", "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "Vmatrix", "smallmatrix", "cases",
+             "aligned", "gathered", "array", "split")
+MATH_BANNED = frozenset("""
+    input include InputIfFileExists includegraphics includepdf write immediate openout openin closeout closein
+    read readline catcode lccode uccode mathcode delcode sfcode def edef gdef xdef let futurelet glet
+    newcommand renewcommand providecommand DeclareRobustCommand DeclareMathOperator newenvironment
+    renewenvironment newcount newdimen newtoks newif csname endcsname expandafter noexpand unexpanded
+    special directlua latelua luaexec luadirect usepackage RequirePackage documentclass makeatletter
+    makeatother endinput verb url href scantokens everypar everymath everydisplay everyhbox everyvbox
+    everyjob everyeof everycr output shipout afterassignment aftergroup uppercase lowercase loop repeat
+    primitive pdfprimitive jobname errmessage message typeout show showthe showbox batchmode nonstopmode
+    scrollmode errorstopmode dump pdfobj pdfliteral XeTeXinterchartoks string meaning detokenize
+    """.split())
+_TEX_CMD_RE = re.compile(r"\\([A-Za-z@]+)")
+_TEX_ENV_RE = re.compile(r"\\(begin|end)\s*\{([^{}]*)\}")
+
+
+def math_problem(src):
+    """None when ``src`` (the inside of one $...$) is safe to typeset, else a short reason."""
+    src = _s(src)
+    if "^^" in src:
+        return "TeX character codes (^^)"
+    if "$" in src.replace("\\$", ""):
+        return "a $ inside maths"
+    depth, i = 0, 0
+    while i < len(src):
+        if src[i] == "\\":
+            i += 2
+            continue
+        if src[i] == "{":
+            depth += 1
+        elif src[i] == "}":
+            depth -= 1
+            if depth < 0:
+                return "a } with no {"
+        i += 1
+    if depth:
+        return "a { with no }"
+    for m in _TEX_CMD_RE.finditer(src):
+        name = m.group(1)
+        if "@" in name:
+            return "an internal command (\\%s)" % name
+        if name in MATH_BANNED:
+            return "\\%s is not allowed in maths" % name
+    envs = list(_TEX_ENV_RE.finditer(src))
+    if len(envs) != len(re.findall(r"\\(?:begin|end)(?![A-Za-z])", src)):
+        return "\\begin or \\end without {name}"
+    stack = []
+    for m in envs:
+        env = m.group(2).strip()
+        if env not in MATH_ENVS:
+            return "environment %s is not allowed in maths" % env
+        if m.group(1) == "begin":
+            stack.append(env)
+        elif not stack or stack.pop() != env:
+            return "\\end{%s} does not close the last \\begin" % env
+    if stack:
+        return "\\begin{%s} is never closed" % stack[-1]
+    return None
+
+
+_SUP = dict(zip("0123456789+-−=()abcdefghijklmnoprstuvwxyz",
+                "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ"))
+_SUB = dict(zip("0123456789+-−=()aehijklmnoprstuvx",
+                "₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ"))
+_MATH_SYMBOLS = {
+    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "varepsilon": "ε", "zeta": "ζ",
+    "eta": "η", "theta": "θ", "vartheta": "ϑ", "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν",
+    "xi": "ξ", "pi": "π", "varpi": "ϖ", "rho": "ρ", "varrho": "ϱ", "sigma": "σ", "varsigma": "ς", "tau": "τ",
+    "upsilon": "υ", "phi": "φ", "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω", "Gamma": "Γ",
+    "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ", "Pi": "Π", "Sigma": "Σ", "Upsilon": "Υ", "Phi": "Φ",
+    "Psi": "Ψ", "Omega": "Ω",
+    "le": "≤", "leq": "≤", "leqslant": "≤", "ge": "≥", "geq": "≥", "geqslant": "≥", "ne": "≠", "neq": "≠",
+    "approx": "≈", "sim": "∼", "simeq": "≃", "cong": "≅", "equiv": "≡", "propto": "∝", "ll": "≪", "gg": "≫",
+    "pm": "±", "mp": "∓", "times": "×", "cdot": "·", "div": "÷", "ast": "∗", "star": "⋆", "circ": "∘",
+    "bullet": "•", "oplus": "⊕", "otimes": "⊗",
+    "to": "→", "rightarrow": "→", "longrightarrow": "→", "leftarrow": "←", "gets": "←", "Rightarrow": "⇒",
+    "implies": "⇒", "Leftarrow": "⇐", "Leftrightarrow": "⇔", "iff": "⇔", "leftrightarrow": "↔",
+    "mapsto": "↦", "uparrow": "↑", "downarrow": "↓",
+    "infty": "∞", "partial": "∂", "nabla": "∇", "int": "∫", "iint": "∬", "oint": "∮", "sum": "Σ",
+    "prod": "Π", "in": "∈", "notin": "∉", "ni": "∋", "subset": "⊂", "subseteq": "⊆", "supset": "⊃",
+    "supseteq": "⊇", "cup": "∪", "cap": "∩", "setminus": "∖", "emptyset": "∅", "varnothing": "∅",
+    "forall": "∀", "exists": "∃", "neg": "¬", "lnot": "¬", "land": "∧", "wedge": "∧", "lor": "∨",
+    "vee": "∨", "top": "⊤", "bot": "⊥", "perp": "⊥", "parallel": "∥", "mid": "|", "vert": "|", "lvert": "|",
+    "rvert": "|", "Vert": "‖", "lVert": "‖", "rVert": "‖", "angle": "∠", "triangle": "△", "degree": "°",
+    "prime": "′", "ldots": "…", "dots": "…", "cdots": "⋯", "vdots": "⋮", "ddots": "⋱", "checkmark": "✓",
+    "langle": "⟨", "rangle": "⟩", "lfloor": "⌊", "rfloor": "⌋", "lceil": "⌈", "rceil": "⌉", "hbar": "ℏ",
+    "ell": "ℓ", "lbrace": "{", "rbrace": "}", "colon": ":", "lt": "<", "gt": ">", "therefore": "∴",
+    "because": "∵", "aleph": "ℵ", "Re": "ℜ", "Im": "ℑ", "wp": "℘",
+}
+_MATH_FUNCS = frozenset("""ln log lg exp sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh coth lim
+    liminf limsup max min sup inf det dim ker deg gcd lcm arg Pr hom mod""".split())
+_MATH_SPACE = {",": " ", ":": " ", ";": " ", " ": " ", "!": "", "quad": "\u2003", "qquad": "\u2003\u2003",
+               "enspace": " ", "thinspace": " ", "medspace": " ", "thickspace": " ", "negthinspace": ""}
+_MATH_DROP = frozenset("""displaystyle textstyle scriptstyle scriptscriptstyle limits nolimits nonumber notag
+    left right big Big bigg Bigg bigl bigr Bigl Bigr biggl biggr Biggl Biggr middle strut""".split())
+_MATH_TEXT = frozenset("text textrm textnormal textit textbf textsf texttt mbox hbox operatorname".split())
+_MATH_STYLE = frozenset("mathrm mathit mathbf mathsf mathtt mathnormal boldsymbol bm mathcal mathscr "
+                        "mathfrak boxed underbrace overbrace".split())
+_MATH_ACCENT = {"bar": "\u0304", "overline": "\u0305", "hat": "\u0302", "widehat": "\u0302", "vec": "\u20d7",
+                "dot": "\u0307", "ddot": "\u0308", "tilde": "\u0303", "widetilde": "\u0303", "underline": "\u0332",
+                "overrightarrow": "\u20d7", "acute": "\u0301", "grave": "\u0300", "check": "\u030c",
+                "breve": "\u0306"}
+_MATH_BB = {"R": "ℝ", "N": "ℕ", "Z": "ℤ", "Q": "ℚ", "C": "ℂ", "P": "ℙ", "E": "𝔼"}
+_ENV_BRACKETS = {"pmatrix": ("(", ")"), "bmatrix": ("[", "]"), "Bmatrix": ("{", "}"), "vmatrix": ("|", "|"),
+                 "Vmatrix": ("‖", "‖"), "cases": ("{ ", "")}
+_SIMPLE_RE = re.compile(r"\d+(?:[.,]\d+)?|[^\W\d_][\u00b2\u00b3\u00b9\u02b0-\u02ff\u0300-\u036f"
+                        r"\u1d2c-\u1dbf\u2070-\u209f\u20d7′]*|\S[\u0300-\u036f\u20d7]*")
+
+
+class _TexReader(object):
+    def __init__(self, s):
+        self.s, self.i = s, 0
+
+    def more(self):
+        return self.i < len(self.s)
+
+    def peek(self):
+        return self.s[self.i] if self.i < len(self.s) else ""
+
+    def skip_spaces(self):
+        while self.more() and self.s[self.i].isspace():
+            self.i += 1
+
+    def raw_group(self):
+        """The text of a {...} group (its braces dropped), or one character."""
+        self.skip_spaces()
+        if self.peek() != "{":
+            c = self.peek()
+            self.i += 1 if c else 0
+            return c
+        depth, start = 0, self.i
+        while self.more():
+            c = self.s[self.i]
+            if c == "\\":
+                self.i += 2
+                continue
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    self.i += 1
+                    return self.s[start + 1:self.i - 1]
+            self.i += 1
+        return self.s[start + 1:]
+
+    def optional(self):
+        """The text of a [...] optional argument, or None."""
+        self.skip_spaces()
+        if self.peek() != "[":
+            return None
+        end = self.s.find("]", self.i)
+        if end < 0:
+            return None
+        arg, self.i = self.s[self.i + 1:end], end + 1
+        return arg
+
+
+def _outer_parens(s):
+    """True when s is one bracketed group, '(...)'."""
+    if not (s.startswith("(") and s.endswith(")")):
+        return False
+    depth = 0
+    for k, ch in enumerate(s):
+        depth += 1 if ch == "(" else -1 if ch == ")" else 0
+        if depth == 0 and k < len(s) - 1:
+            return False
+    return True
+
+
+def _wrap(s):
+    """A numerator, denominator or root of more than one symbol gets brackets (SKILL.md's rule)."""
+    s = s.strip()
+    return s if (_SIMPLE_RE.fullmatch(s) or _outer_parens(s)) else "(%s)" % s
+
+
+def _script(arg, mark):
+    table = _SUP if mark == "^" else _SUB
+    plain = arg.strip()
+    tight = plain.replace(" ", "")
+    if tight and all(ch in table for ch in tight):
+        return "".join(table[ch] for ch in tight)
+    if len(plain) == 1 or _outer_parens(plain):
+        return mark + plain
+    return "%s(%s)" % (mark, plain)
+
+
+def _mt_arg(r):
+    """One argument: a {group}, a command or one character, converted."""
+    r.skip_spaces()
+    c = r.peek()
+    if c == "{":
+        r.i += 1
+        return _mt_parse(r, closing=True)
+    if c == "\\":
+        return _mt_command(r)
+    r.i += 1 if c else 0
+    return {"-": "−", "'": "′"}.get(c, c)
+
+
+def _mt_command(r):
+    r.i += 1  # the backslash
+    c = r.peek()
+    if not c:
+        return ""
+    if not c.isalpha():
+        r.i += 1
+        if c == "\\":
+            return "; "
+        return _MATH_SPACE.get(c, {"|": "‖"}.get(c, c))
+    start = r.i
+    while r.more() and r.s[r.i].isalpha():
+        r.i += 1
+    name = r.s[start:r.i]
+    if name in _MATH_SPACE:
+        return _MATH_SPACE[name]
+    if name in _MATH_DROP:
+        r.skip_spaces()
+        if name in ("left", "right", "middle") or name.startswith(("big", "Big")):
+            if r.peek() == ".":
+                r.i += 1
+            elif r.peek() and r.peek() != "\\":
+                c = r.peek()
+                r.i += 1
+                return c
+        return ""
+    if name in _MATH_SYMBOLS:
+        return _MATH_SYMBOLS[name]
+    if name in _MATH_FUNCS:
+        return name
+    if name in ("frac", "dfrac", "tfrac", "cfrac"):
+        a = _mt_arg(r)
+        b = _mt_arg(r)
+        return "%s/%s" % (_wrap(a), _wrap(b))
+    if name in ("binom", "dbinom", "tbinom"):
+        a = _mt_arg(r)
+        b = _mt_arg(r)
+        return "C(%s, %s)" % (a.strip(), b.strip())
+    if name == "sqrt":
+        idx = r.optional()
+        body = _wrap(_mt_arg(r))
+        idx = _mt_parse(_TexReader(idx)).strip() if idx is not None else ""
+        if idx in ("", "2"):
+            return "√" + body
+        return {"3": "∛", "4": "∜"}.get(idx, _script(idx, "^") + "√") + body
+    if name in _MATH_TEXT:
+        return re.sub(r"\\(.)", r"\1", r.raw_group())
+    if name in _MATH_STYLE:
+        return _mt_arg(r)
+    if name == "mathbb":
+        g = r.raw_group().strip()
+        return "".join(_MATH_BB.get(ch, ch) for ch in g)
+    if name in _MATH_ACCENT:
+        body, mark = _mt_arg(r).strip(), _MATH_ACCENT[name]
+        if name in ("overline", "underline") and len(body) > 1:
+            return "".join(ch + mark for ch in body)
+        return body + mark
+    if name == "not":
+        nxt = _mt_arg(r)
+        return {"=": "≠", "∈": "∉", "⊂": "⊄", "≡": "≢"}.get(nxt, nxt + "\u0338")
+    if name in ("pmod", "bmod"):
+        if name == "pmod":
+            return " (mod %s)" % _mt_arg(r).strip()
+        return " mod "
+    if name in ("color", "phantom", "hphantom", "vphantom", "label", "tag", "hspace", "vspace"):
+        r.raw_group()
+        return " " if name == "hspace" else ""
+    if name == "textcolor":
+        r.raw_group()
+        return _mt_arg(r)
+    if name in ("begin", "end"):
+        env = r.raw_group().strip()
+        if name == "begin" and env == "array":
+            r.raw_group()   # the column spec
+        pair = _ENV_BRACKETS.get(env, ("", ""))
+        return pair[0] if name == "begin" else pair[1]
+    return name
+
+
+def _mt_parse(r, closing=False):
+    out = []
+    while r.more():
+        c = r.s[r.i]
+        if c == "}":
+            r.i += 1
+            if closing:
+                break
+            continue
+        if c == "{":
+            r.i += 1
+            out.append(_mt_parse(r, closing=True))
+        elif c in "^_":
+            r.i += 1
+            out.append(_script(_mt_arg(r), c))
+        elif c == "\\":
+            out.append(_mt_command(r))
+        elif c.isspace():
+            r.i += 1
+            if out and not out[-1].endswith(" "):
+                out.append(" ")
+        else:
+            r.i += 1
+            out.append({"-": "−", "'": "′", "~": " ", "&": "  "}.get(c, c))
+    return "".join(out)
+
+
+def math_text(src):
+    """A Unicode reading of LaTeX maths, for the backends that can't typeset it:
+    ``\\int \\frac{1}{x^{4}}\\,dx`` -> ``∫ 1/x⁴ dx``."""
+    out = re.sub(r" {2,}", " ", _mt_parse(_TexReader(_s(src))))
+    out = re.sub(r"([(\[{]) ", r"\1", out)
+    return re.sub(r" ([)\]};])", r"\1", out).strip()
+
+
+def plain_text(text):
+    """Text with each maths span replaced by its Unicode reading; code (spans and fenced
+    blocks) left as it is. The checks that read visible words (lint) read this."""
+    out, fence = [], None
+    for raw in _s(text).split("\n"):
+        if fence is None:
+            m = FENCE_RE.match(raw)
+            if m:
+                fence = m.group(1)
+                out.append(raw)
+                continue
+        else:
+            stripped = raw.strip()
+            if stripped.startswith(fence) and not stripped.strip(fence[0]):
+                fence = None
+            out.append(raw)
+            continue
+        pieces, pos = [], 0
+        for m in CODE_SPAN_RE.finditer(raw):
+            pieces.append(_plain_math(raw[pos:m.start()]))
+            pieces.append(m.group(0))
+            pos = m.end()
+        pieces.append(_plain_math(raw[pos:]))
+        out.append("".join(pieces))
+    return "\n".join(out)
+
+
+def _plain_math(text):
+    return "".join(math_text(t) if k in ("math", "display") else t for k, t in split_math(text))
+
+
+# ==========================================================================
+# Tables
+# ==========================================================================
+
+TABLE_LINE_RE = re.compile(r"^\s*\|.*\|\s*$")
+TABLE_RULE_RE = re.compile(r"^\s*\|(\s*:?-{3,}:?\s*\|)+\s*$")
+
+
+def table_cells(line):
+    """``| a | $|x|$ | b \\| c |`` -> ``["a", "$|x|$", "b | c"]``: bars inside maths or code
+    spans, or escaped, are not cell breaks."""
+    s = line.strip()[1:-1]
+    shield = [(m.start(), m.end()) for m in CODE_SPAN_RE.finditer(s)]
+    rest = s
+    for a, b in shield:
+        rest = rest[:a] + " " * (b - a) + rest[b:]
+    shield += [(a, b) for a, b, _, _ in math_ranges(rest)]
+    cells, cur, i = [], [], 0
+    while i < len(s):
+        if any(a <= i < b for a, b in shield):
+            cur.append(s[i])
+            i += 1
+            continue
+        if s[i] == "\\" and i + 1 < len(s) and s[i + 1] == "|":
+            cur.append("|")
+            i += 2
+            continue
+        if s[i] == "|":
+            cells.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(s[i])
+        i += 1
+    cells.append("".join(cur).strip())
+    return cells
+
+
+def _table_block(lines):
+    """Paragraph lines -> a table block, or None when they aren't a table."""
+    if not lines or not all(TABLE_LINE_RE.match(ln) for ln in lines):
+        return None
+    header = len(lines) >= 2 and bool(TABLE_RULE_RE.match(lines[1]))
+    rows = [table_cells(ln) for k, ln in enumerate(lines) if not (header and k == 1)]
+    n = max(len(r) for r in rows)
+    rows = [r + [""] * (n - len(r)) for r in rows]
+    return {"kind": "table", "header": header, "rows": rows}
 
 
 def _items(spec):
@@ -597,7 +1098,7 @@ def visible_texts(spec):
 # ==========================================================================
 
 def template_text(fmt):
-    name = {"html": "html/sheet.html", "typst": "typ/sheet.typ", "md": "md/sheet.md"}[fmt]
+    name = {"html": "html/sheet.html", "typst": "typ/sheet.typ", "md": "md/sheet.md", "latex": "tex/sheet.tex"}[fmt]
     text = fio.read_text(TEMPLATES_DIR / name)
     if text is None:
         from lib import DataError
@@ -617,7 +1118,40 @@ def _e(text):
 
 
 def _html_line(line):
-    return "".join("<code>%s</code>" % _e(t) if is_code else _e(t) for is_code, t in split_code_spans(line))
+    out = []
+    for kind, t in inline_parts(line):
+        if kind == "code":
+            out.append("<code>%s</code>" % _e(t))
+        elif kind == "math":
+            out.append('<span class="math">%s</span>' % _e(math_text(t)))
+        elif kind == "display":
+            out.append('<span class="math display">%s</span>' % _e(math_text(t)))
+        else:
+            out.append(_e(t))
+    return "".join(out)
+
+
+def _html_text(text):
+    """A plain field (a title, a floor line, a word, a hint): escaped, with its maths read out."""
+    out = []
+    for kind, t in split_math(_s(text)):
+        if kind == "text":
+            out.append(_e(t))
+        else:
+            out.append('<span class="math%s">%s</span>' % (" display" if kind == "display" else "", _e(math_text(t))))
+    return "".join(out)
+
+
+def _html_table(blk):
+    rows = blk["rows"]
+    o = ['<table class="info">\n']
+    if blk["header"]:
+        o.append("<thead><tr>%s</tr></thead>\n" % "".join('<th scope="col">%s</th>' % _html_line(c) for c in rows[0]))
+        rows = rows[1:]
+    o.append("<tbody>\n")
+    o.extend("<tr>%s</tr>\n" % "".join("<td>%s</td>" % _html_line(c) for c in r) for r in rows)
+    o.append("</tbody>\n</table>\n")
+    return "".join(o)
 
 
 def _html_paras(paras, cls=None):
@@ -627,6 +1161,9 @@ def _html_paras(paras, cls=None):
         if isinstance(blk, dict) and blk.get("kind") == "code":
             lang = ' data-lang="%s"' % _e(blk["lang"]) if blk.get("lang") else ""
             out.append('<pre class="code"%s><code>%s</code></pre>\n' % (lang, _e(blk["text"])))
+            continue
+        if isinstance(blk, dict) and blk.get("kind") == "table":
+            out.append(_html_table(blk))
             continue
         lines = blk["lines"] if isinstance(blk, dict) else blk
         out.append("<p%s>%s</p>\n" % (attr, "<br>".join(_html_line(ln) for ln in lines)))
@@ -661,7 +1198,7 @@ def render_html(spec, date=None, tools=None, lang="en", profile=None, reference_
     else:
         when = _e(m["date_line"])
     o.append('<div class="head-row"><h1 id="sheet-title">%s</h1>'
-             '<p class="when">%s</p></div>\n' % (_e(m["title"]), when))
+             '<p class="when">%s</p></div>\n' % (_html_text(m["title"]), when))
     o.append('<p class="meta">%s</p>\n' % _e(m["meta"]))
     o.append('</header>\n')
 
@@ -678,29 +1215,29 @@ def render_html(spec, date=None, tools=None, lang="en", profile=None, reference_
     if th:
         if th["floor"]:
             o.append('<section class="floor" aria-labelledby="floor-h">\n<h2 id="floor-h">Before this sheet</h2>\n<ul>\n')
-            o.extend("<li>%s</li>\n" % _e(f) for f in th["floor"])
+            o.extend("<li>%s</li>\n" % _html_text(f) for f in th["floor"])
             o.append("</ul>\n</section>\n")
         if th["pages"]:
             o.append('<section class="pages" aria-labelledby="pages-h">\n<h2 id="pages-h">Read</h2>\n'
-                     '<p>%s</p>\n</section>\n' % _e(th["pages"]))
+                     '<p>%s</p>\n</section>\n' % _html_text(th["pages"]))
         if th["words"]:
             o.append('<section class="words" aria-labelledby="words-h">\n<h2 id="words-h">Words on this sheet</h2>\n<dl>\n')
             for w in th["words"]:
-                gloss = ' <span class="gloss">(%s)</span>' % _e(w["gloss"]) if w["gloss"] else ""
-                o.append("<dt>%s%s</dt><dd>%s</dd>\n" % (_e(w["term"]), gloss, _e(w["def"])))
+                gloss = ' <span class="gloss">(%s)</span>' % _html_text(w["gloss"]) if w["gloss"] else ""
+                o.append("<dt>%s%s</dt><dd>%s</dd>\n" % (_html_text(w["term"]), gloss, _html_text(w["def"])))
             o.append("</dl>\n</section>\n")
         for i, sec in enumerate(th["sections"], start=1):
             hid = "sec-%d" % i
             o.append('<section class="sec sec-%s" aria-labelledby="%s">\n' % (_e(_slug(sec["kind"])), hid))
             title = sec["title"] or SECTION_TITLES.get(sec["kind"], "Notes")
-            o.append('<h2 id="%s">%s</h2>\n' % (hid, _e(title)))
+            o.append('<h2 id="%s">%s</h2>\n' % (hid, _html_text(title)))
             o.append(_html_paras(sec["paras"]))
             o.append("</section>\n")
 
     for gi, g in enumerate(m["groups"], start=1):
         if g["title"]:
             o.append('<section class="block" aria-labelledby="blk-%d">\n<h2 id="blk-%d">%s</h2>\n'
-                     % (gi, gi, _e(g["title"])))
+                     % (gi, gi, _html_text(g["title"])))
         else:
             o.append('<section class="block" aria-label="Questions">\n')
         for idx, it in enumerate(g["items"], start=1):
@@ -724,7 +1261,7 @@ def render_html(spec, date=None, tools=None, lang="en", profile=None, reference_
                     o.append('<p class="check"><span>%s</span> <span class="fill" aria-hidden="true"></span></p>\n'
                              % _e(CHECK_LABEL))
                     if a["hint"]:
-                        o.append('<p class="hint">%s</p>\n' % _e(a["hint"]))
+                        o.append('<p class="hint">%s</p>\n' % _html_text(a["hint"]))
                 o.append("</div>\n")
             o.append("</div>\n</article>\n")
             if g["gate"] and idx == g["gate_at"]:
@@ -740,7 +1277,7 @@ def render_html(spec, date=None, tools=None, lang="en", profile=None, reference_
         o.append('<p class="close-line"><strong>%s</strong></p>\n' % _e(m["close_line"]))
     o.append("</section>\n</main>")
 
-    title = m["title"] + (" · " + m["date_line"] if m["date"] else "")
+    title = plain_text(m["title"]) + (" · " + m["date_line"] if m["date"] else "")
     return Template(template_text("html")).substitute(lang=_e(_lang(lang)), title=_e(title), body="".join(o))
 
 
@@ -761,9 +1298,28 @@ def _tl(text):
 
 def _typ_line(line):
     parts = []
-    for is_code, t in split_code_spans(line):
-        parts.append(("#raw(%s)" % ts(t)) if is_code else ("#" + ts(t)))
+    for kind, t in inline_parts(line):
+        if kind == "code":
+            parts.append("#raw(%s)" % ts(t))
+        elif kind == "math":
+            parts.append("#" + ts(math_text(t)))
+        elif kind == "display":
+            parts.append("#align(center, %s)" % ts(math_text(t)))
+        else:
+            parts.append("#" + ts(t))
     return "".join(parts)
+
+
+def _typ_table(blk):
+    rows = blk["rows"]
+    n = len(rows[0])
+    cells = []
+    for k, r in enumerate(rows):
+        for c in r:
+            cell = _typ_line(c)
+            cells.append("[#strong[%s]]" % cell if (blk["header"] and k == 0) else "[%s]" % cell)
+    return ("#align(center, table(columns: %d, inset: 6pt, stroke: 0.5pt + luma(150), align: left, %s))\n\n"
+            % (n, ", ".join(cells)))
 
 
 def _typ_paras(paras):
@@ -772,6 +1328,9 @@ def _typ_paras(paras):
         if isinstance(blk, dict) and blk.get("kind") == "code":
             lang = (", lang: %s" % ts(blk["lang"])) if blk.get("lang") else ""
             out.append("#raw(block: true%s, %s)\n\n" % (lang, ts(blk["text"])))
+            continue
+        if isinstance(blk, dict) and blk.get("kind") == "table":
+            out.append(_typ_table(blk))
             continue
         lines = blk["lines"] if isinstance(blk, dict) else blk
         out.append(" #linebreak() ".join(_typ_line(ln) for ln in lines) + "\n\n")
@@ -794,7 +1353,7 @@ def render_typst(spec, date=None, tools=None, lang="en", profile=None, reference
                     sheet_code=sheet_code, answer_form=answer_form)
     o = []
     o.append("#grid(columns: (1fr, auto), column-gutter: 12pt, align: (left + bottom, right + bottom),\n")
-    o.append("  [#heading(level: 1)[%s]],\n" % _tl(m["title"]).strip())
+    o.append("  [#heading(level: 1)[%s]],\n" % _tl(plain_text(m["title"])).strip())
     o.append("  [#text(size: 11pt)[%s]],\n)\n" % _tl(m["date_line"]).strip())
     o.append("#text(size: 10.5pt)[%s]\n\n" % _tl(m["meta"]).strip())
 
@@ -809,17 +1368,18 @@ def render_typst(spec, date=None, tools=None, lang="en", profile=None, reference
     if th:
         if th["floor"]:
             o.append("#boxed[\n  #strong[Before this sheet]\n  #list(\n")
-            o.extend("    [%s],\n" % _tl(f).strip() for f in th["floor"])
+            o.extend("    [%s],\n" % _tl(plain_text(f)).strip() for f in th["floor"])
             o.append("  )\n]\n\n")
         if th["pages"]:
-            o.append("#boxed[#strong[Read:] %s]\n\n" % _tl(th["pages"]).strip())
+            o.append("#boxed[#strong[Read:] %s]\n\n" % _tl(plain_text(th["pages"])).strip())
         if th["words"]:
             o.append("#heading(level: 2)[Words on this sheet]\n\n")
             for w in th["words"]:
-                gloss = " #emph[(%s)]" % _tl(w["gloss"]).strip() if w["gloss"] else ""
-                o.append("#strong[%s]%s: %s\n\n" % (_tl(w["term"]).strip(), gloss, _tl(w["def"]).strip()))
+                gloss = " #emph[(%s)]" % _tl(plain_text(w["gloss"])).strip() if w["gloss"] else ""
+                o.append("#strong[%s]%s: %s\n\n" % (_tl(plain_text(w["term"])).strip(), gloss,
+                                                     _tl(plain_text(w["def"])).strip()))
         for sec in th["sections"]:
-            title = sec["title"] or SECTION_TITLES.get(sec["kind"], "Notes")
+            title = plain_text(sec["title"]) or SECTION_TITLES.get(sec["kind"], "Notes")
             body = _typ_paras(sec["paras"])
             if sec["kind"] in ("rule", "warning"):
                 o.append("#boxed[\n#strong[%s]\n\n%s]\n\n" % (_tl(title).strip(), body))
@@ -828,7 +1388,7 @@ def render_typst(spec, date=None, tools=None, lang="en", profile=None, reference
 
     for g in m["groups"]:
         if g["title"]:
-            o.append("#heading(level: 2)[%s]\n\n" % _tl(g["title"]).strip())
+            o.append("#heading(level: 2)[%s]\n\n" % _tl(plain_text(g["title"])).strip())
         for idx, it in enumerate(g["items"], start=1):
             if it["keep"]:
                 o.append("#block(width: 100%, breakable: false)[\n")
@@ -846,7 +1406,7 @@ def render_typst(spec, date=None, tools=None, lang="en", profile=None, reference
                 if a["check"]:
                     o.append("#checkline()\n\n")
                     if a["hint"]:
-                        o.append("#hint[%s]\n" % _tl(a["hint"]).strip())
+                        o.append("#hint[%s]\n" % _tl(plain_text(a["hint"])).strip())
                 o.append("]\n")
             if it["keep"]:
                 o.append("]\n")
@@ -861,7 +1421,201 @@ def render_typst(spec, date=None, tools=None, lang="en", profile=None, reference
         o.append("#v(8pt)\n#align(center)[#strong[%s]]\n" % _tl(m["close_line"]).strip())
 
     return Template(template_text("typst")).substitute(
-        title_str=ts(m["title"]), lang=_lang(lang), body="".join(o))
+        title_str=ts(plain_text(m["title"])), lang=_lang(lang), body="".join(o))
+
+
+# ---- LaTeX ------------------------------------------------------------------
+
+_TEX_ESC = {"\\": r"\textbackslash{}", "{": r"\{", "}": r"\}", "#": r"\#", "$": r"\$", "%": r"\%",
+            "&": r"\&", "_": r"\_", "~": r"\textasciitilde{}", "^": r"\textasciicircum{}"}
+# Starts a new line in a paragraph. \relax stops a following "[" being read as \\'s optional argument.
+TEX_NEWLINE = "\\\\\\relax\n"
+
+
+def tex(text):
+    """Learner text for LaTeX: every special character escaped, so none of it is markup."""
+    s = "".join(ch for ch in _s(text) if ch == "\n" or ord(ch) >= 32)
+    s = "".join(_TEX_ESC.get(ch, ch) for ch in s.replace("\t", " "))
+    return re.sub(r"-(?=-)", "-{}", s)   # "--" stays two hyphens, never an en dash
+
+
+def _tex_code(text):
+    return re.sub(r" (?= )", "~", tex(text))
+
+
+def _tex_math(kind, src, in_cell=False):
+    """Maths passed to LaTeX, or, when it isn't safe (math_problem), its Unicode reading as text."""
+    if math_problem(src):
+        return tex(math_text(src))
+    src = _s(src).strip()
+    if kind == "display" and not in_cell:
+        return "\\[ %s \\]" % src
+    return "$%s$" % (("\\displaystyle " + src) if kind == "display" else src)
+
+
+def _tex_line(line, in_cell=False):
+    out = []
+    for kind, t in inline_parts(line):
+        if kind == "code":
+            out.append("\\texttt{%s}" % _tex_code(t))
+        elif kind in ("math", "display"):
+            out.append(_tex_math(kind, t, in_cell))
+        else:
+            out.append(tex(t))
+    return "".join(out)
+
+
+def _tex_text(text):
+    """A plain field (title, floor line, word, hint): escaped, its maths typeset."""
+    return "".join(tex(t) if k == "text" else _tex_math(k, t) for k, t in split_math(_s(text)))
+
+
+def _display_only(line):
+    parts = [p for p in inline_parts(line) if not (p[0] == "text" and not p[1].strip())]
+    return bool(parts) and all(k == "display" for k, _ in parts)
+
+
+def _tex_codeblock(text):
+    rows = []
+    for ln in _s(text).split("\n"):
+        body = ln.lstrip(" ")
+        rows.append(("~" * (len(ln) - len(body)) + _tex_code(body)) if body.strip() else "\\mbox{}")
+    return "\\begin{codebox}\n%s\n\\end{codebox}\n" % TEX_NEWLINE.join(rows)
+
+
+def _tex_table(blk):
+    rows = blk["rows"]
+    n = len(rows[0])
+    wide = any(len(plain_text(c)) > 38 for r in rows for c in r) or n > 5
+    col = (">{\\raggedright\\arraybackslash}p{%.3f\\linewidth}" % (0.9 / n)) if wide else "l"
+    tall = any(re.search(r"\\[dtc]?frac|\\int|\\sum|\\prod|\\sqrt", c) for r in rows for c in r)
+    o = ["\\begin{center}\n{\\renewcommand{\\arraystretch}{%s}" % ("2.2" if tall else "1.5"),
+         "\\begin{tabular}{%s}" % "|".join([col] * n)]
+    for k, r in enumerate(rows):
+        o.append(" & ".join(_tex_line(c, in_cell=True) for c in r)
+                 + (" \\\\ \\hline" if blk["header"] and k == 0 else " \\\\"))
+    o.append("\\end{tabular}}\n\\end{center}\n")
+    return "\n".join(o)
+
+
+def _tex_paras(paras, box_display=False):
+    """Paragraphs for LaTeX. ``box_display``: a paragraph of displayed maths only goes in a
+    shaded box (theory sections; the user-facing formulas of a sheet)."""
+    out = []
+    for blk in paras:
+        kind = blk.get("kind") if isinstance(blk, dict) else "p"
+        if kind == "code":
+            out.append(_tex_codeblock(blk["text"]))
+            continue
+        if kind == "table":
+            out.append(_tex_table(blk))
+            continue
+        lines = blk["lines"] if isinstance(blk, dict) else blk
+        body = ""
+        for k, ln in enumerate(lines):
+            if k:   # \\ next to a display is an error ("no line here to end"): a plain newline there
+                prev, cur = inline_parts(lines[k - 1]), inline_parts(ln)
+                body += "\n" if prev[-1][0] == "display" or cur[0][0] == "display" else TEX_NEWLINE
+            body += _tex_line(ln)
+        if box_display and all(_display_only(ln) for ln in lines):
+            out.append("\\begin{nbox}\n%s\n\\end{nbox}\n" % body)
+        else:
+            out.append(body + "\n\n")
+    return "".join(out)
+
+
+def _tex_list(lines):
+    return "\\begin{tightlist}\n%s\\end{tightlist}\n" % "".join("\\item\\relax %s\n" % ln for ln in lines)
+
+
+def _tex_scaffold(sc):
+    if "lines" in sc:
+        return "".join("\\writeline{%s}\n" % _tex_line(ln) for ln in sc["lines"])
+    n = len(sc["columns"])
+    col = "p{%.3f\\linewidth}" % (0.92 / n)
+    o = ["\\par\\noindent\\begin{tabular}{|%s|}\\hline" % "|".join([col] * n),
+         " & ".join("\\textbf{%s}" % _tex_line(c, in_cell=True) for c in sc["columns"]) + " \\\\ \\hline"]
+    o += ["\\rule{0pt}{8mm}" + " &" * (n - 1) + " \\\\ \\hline"] * sc["rows"]
+    o.append("\\end{tabular}\\par\n")
+    return "\n".join(o)
+
+
+def _keep_mm(it):
+    """Room to keep a question with its boxes on one page, in mm (an estimate)."""
+    lines = sum(len(b.get("lines") or [1]) if isinstance(b, dict) else 1 for b in it["paras"])
+    room = 8 + 6 * lines + sum(a["box_mm"] + (14 if a["check"] else 0) + 8 for a in it["asks"])
+    return min(room, 200)
+
+
+def render_latex(spec, date=None, tools=None, lang="en", profile=None, reference_sheet=False,
+                 sheet_code=None, answer_form=None):
+    m = build_model(spec, date=date, tools=tools, fmt="pdf", profile=profile, reference_sheet=reference_sheet,
+                    sheet_code=sheet_code, answer_form=answer_form)
+    o = []
+    when = tex(m["date_line"]) if m["date"] else "Date:\\ \\fillin{3.5cm}"
+    o.append("\\begin{center}\n{\\LARGE\\bfseries %s}\\par\\smallskip\n{\\small %s\\quad·\\quad %s}\n\\end{center}\n\n"
+             % (_tex_text(m["title"]), when, tex(m["meta"])))
+
+    o.append("\\begin{rulesbox}\n\\textbf{Rules}\n\\begin{tightlist}\n")
+    for r in m["rules"]:
+        o.append("\\item\\relax %s\n" % (("\\textbf{%s}" % tex(r)) if r == V_RULE else tex(r)))
+    o.append("\\end{tightlist}\n\\end{rulesbox}\n\n")
+
+    o.append("\\noindent\\textbf{0.}\\ %s\\ \\fillin{4cm}\n\n" % tex(START_LABEL))
+
+    th = m["theory"]
+    if th:
+        if th["floor"]:
+            o.append("\\begin{nbox}\n\\textbf{Before this sheet}\n%s\\end{nbox}\n\n"
+                     % _tex_list([_tex_text(f) for f in th["floor"]]))
+        if th["pages"]:
+            o.append("\\begin{nbox}\n\\textbf{Read:}\\ %s\n\\end{nbox}\n\n" % _tex_text(th["pages"]))
+        if th["words"]:
+            o.append("\\sect{Words on this sheet}\n")
+            for w in th["words"]:
+                gloss = " \\textit{(%s)}" % _tex_text(w["gloss"]) if w["gloss"] else ""
+                o.append("\\noindent\\textbf{%s}%s\\enspace —\\enspace %s\\par\n"
+                         % (_tex_text(w["term"]), gloss, _tex_text(w["def"])))
+            o.append("\n")
+        for k, sec in enumerate(th["sections"], start=1):
+            title = "%d\\quad %s" % (k, _tex_text(sec["title"] or SECTION_TITLES.get(sec["kind"], "Notes")))
+            if sec["kind"] == "rule":
+                o.append("\\sect{%s}\n\\begin{nbox}\n%s\\end{nbox}\n\n" % (title, _tex_paras(sec["paras"]).rstrip("\n") + "\n"))
+            elif sec["kind"] == "warning":
+                o.append("\\warnsect{%s}\n%s" % (title, _tex_paras(sec["paras"], box_display=True)))
+            else:
+                o.append("\\sect{%s}\n%s" % (title, _tex_paras(sec["paras"], box_display=True)))
+
+    for g in m["groups"]:
+        if g["title"]:
+            o.append("\\sect{%s}\n" % _tex_text(g["title"]))
+        for idx, it in enumerate(g["items"], start=1):
+            if it["keep"]:
+                o.append("\\needspace{%dmm}\n" % _keep_mm(it))
+            o.append("\\begin{qitem}{%s.}\n" % tex(it["n"]))
+            o.append(_tex_paras(it["paras"]) or "\\mbox{}\n\n")
+            if it["scaffold"]:
+                o.append(_tex_scaffold(it["scaffold"]))
+            for a in it["asks"]:
+                o.append("\\asklabel{%s}{%s}\n" % (tex(a["id"]), _tex_line(a["label"])))
+                if a["box_mm"]:
+                    o.append("\\answerbox{%dmm}\n" % a["box_mm"])
+                if a["check"]:
+                    o.append("\\checkline\n")
+                    if a["hint"]:
+                        o.append("\\hint{%s}\n" % _tex_text(a["hint"]))
+            o.append("\\end{qitem}\n\n")
+            if g["gate"] and idx == g["gate_at"]:
+                o.append("\\begin{gatebox}\n%s\n\\end{gatebox}\n\n" % tex(g["gate"]))
+
+    o.append("\\par\\bigskip\\noindent\\rule{\\linewidth}{0.4pt}\\par\n")
+    o.append("\\noindent %s\\ \\fillin{4cm}\\par\n" % tex(STOP_LABEL))
+    if m["least_sure"]:
+        o.append("\\writeline{%s}\n" % tex(LEAST_SURE_LABEL))
+    if m["close_line"]:
+        o.append("\\begin{center}\\bfseries %s\\end{center}\n" % tex(m["close_line"]))
+
+    return Template(template_text("latex")).substitute(body="".join(o))
 
 
 # ---- Markdown ---------------------------------------------------------------
@@ -877,14 +1631,39 @@ def _md_escape(text):
 
 def _md_line(line):
     out = []
-    for is_code, t in split_code_spans(line):
-        if is_code:
+    for kind, t in inline_parts(line):
+        if kind == "code":
             ticks = "`" * (max([len(r) for r in re.findall(r"`+", t)] or [0]) + 1)
             pad = " " if t.startswith("`") or t.endswith("`") else ""
             out.append("%s%s%s%s%s" % (ticks, pad, t, pad, ticks))
+        elif kind == "math":
+            out.append("$%s$" % t)
+        elif kind == "display":
+            out.append("$$%s$$" % t)
         else:
             out.append(_md_escape(t))
     return "".join(out)
+
+
+def _md_text(text):
+    """A plain field: escaped, its maths kept as $...$ source (most Markdown viewers typeset it)."""
+    return "".join(_md_escape(t) if k == "text" else ("$%s$" if k == "math" else "$$%s$$") % t
+                   for k, t in split_math(_s(text)))
+
+
+def _md_table(blk):
+    rows = blk["rows"]
+
+    def cell(c):   # a bar in a cell's maths or code would end the cell: escape it there too
+        return "".join(_md_escape(t) if k == "text" else _md_line(
+            ("`%s`" if k == "code" else "$%s$" if k == "math" else "$$%s$$") % t).replace("|", "\\|")
+            for k, t in inline_parts(c))
+
+    head = rows[0] if blk["header"] else [""] * len(rows[0])
+    body = rows[1:] if blk["header"] else rows
+    out = ["| " + " | ".join(cell(c) for c in head) + " |", "|" + "|".join(["---"] * len(head)) + "|"]
+    out += ["| " + " | ".join(cell(c) for c in r) + " |" for r in body]
+    return "\n".join(out) + "\n\n"
 
 
 def _md_paras(paras):
@@ -893,6 +1672,9 @@ def _md_paras(paras):
         if isinstance(blk, dict) and blk.get("kind") == "code":
             fence = "`" * max(3, max([len(r) for r in re.findall(r"`+", blk["text"])] or [0]) + 1)
             out.append("%s%s\n%s\n%s\n\n" % (fence, blk.get("lang") or "", blk["text"], fence))
+            continue
+        if isinstance(blk, dict) and blk.get("kind") == "table":
+            out.append(_md_table(blk))
             continue
         lines = blk["lines"] if isinstance(blk, dict) else blk
         out.append("  \n".join(_md_line(ln) for ln in lines) + "\n\n")
@@ -919,33 +1701,33 @@ def render_markdown(spec, date=None, tools=None, lang="en", profile=None, refere
     if th:
         if th["floor"]:
             o.append("## Before this sheet\n\n")
-            o.extend("- %s\n" % _md_escape(f) for f in th["floor"])
+            o.extend("- %s\n" % _md_text(f) for f in th["floor"])
             o.append("\n")
         if th["pages"]:
-            o.append("**Read:** %s\n\n" % _md_escape(th["pages"]))
+            o.append("**Read:** %s\n\n" % _md_text(th["pages"]))
         if th["words"]:
             o.append("## Words on this sheet\n\n")
             for w in th["words"]:
-                gloss = " *(%s)*" % _md_escape(w["gloss"]) if w["gloss"] else ""
-                o.append("- **%s**%s: %s\n" % (_md_escape(w["term"]), gloss, _md_escape(w["def"])))
+                gloss = " *(%s)*" % _md_text(w["gloss"]) if w["gloss"] else ""
+                o.append("- **%s**%s: %s\n" % (_md_text(w["term"]), gloss, _md_text(w["def"])))
             o.append("\n")
         for sec in th["sections"]:
             title = sec["title"] or SECTION_TITLES.get(sec["kind"], "Notes")
             if sec["kind"] in ("rule", "warning"):
-                o.append("> **%s**\n>\n" % _md_escape(title))
+                o.append("> **%s**\n>\n" % _md_text(title))
                 for blk in sec["paras"]:
-                    if blk.get("kind") == "code":
+                    if blk.get("kind") in ("code", "table"):
                         body = _md_paras([blk]).rstrip("\n")
                         o.append("".join("> " + ln + "\n" for ln in body.split("\n")) + ">\n")
                         continue
                     o.append(">" + "  \n>".join(" " + _md_line(ln) for ln in blk["lines"]) + "\n>\n")
                 o.append("\n")
             else:
-                o.append("## %s\n\n%s" % (_md_escape(title), _md_paras(sec["paras"])))
+                o.append("## %s\n\n%s" % (_md_text(title), _md_paras(sec["paras"])))
 
     for g in m["groups"]:
         if g["title"]:
-            o.append("## %s\n\n" % _md_escape(g["title"]))
+            o.append("## %s\n\n" % _md_text(g["title"]))
         for idx, it in enumerate(g["items"], start=1):
             o.append("**%s.** " % _md_escape(it["n"]))
             body = _md_paras(it["paras"])
@@ -959,7 +1741,7 @@ def render_markdown(spec, date=None, tools=None, lang="en", profile=None, refere
                 else:
                     o.append("- **%s** %s  \n" % (_md_escape(a["id"]), _md_line(a["label"])))
                 if a["check"]:
-                    hint = " *(%s)*" % _md_escape(a["hint"]) if a["hint"] else ""
+                    hint = " *(%s)*" % _md_text(a["hint"]) if a["hint"] else ""
                     o.append("  %s ______________________%s\n" % (CHECK_LABEL, hint))
             o.append("\n")
             if g["gate"] and idx == g["gate_at"]:
@@ -972,7 +1754,7 @@ def render_markdown(spec, date=None, tools=None, lang="en", profile=None, refere
 
     rules_md = "".join("> - %s\n" % _md_escape(r) for r in m["rules"])
     return Template(template_text("md")).substitute(
-        title=_md_escape(m["title"]), date_line=m["date_line"], meta=_md_escape(m["meta"]),
+        title=_md_text(m["title"]), date_line=m["date_line"], meta=_md_escape(m["meta"]),
         rules=rules_md.rstrip("\n"), body="".join(o).rstrip("\n"))
 
 
@@ -1100,6 +1882,123 @@ def compile_typst(src, pdf, exe=None, timeout=RENDER_TIMEOUT_S):
     return True, "compiled with typst"
 
 
+def find_latex_engines():
+    """``[(engine, path)]`` for the LaTeX engines on PATH, in chain order."""
+    if os.environ.get("INDELIBLE_NO_LATEX"):
+        return []
+    out = []
+    for eng in LATEX_ENGINES:
+        path = shutil.which(eng)
+        if path:
+            out.append((eng, path))
+    return out
+
+
+def _is_miktex(exe):
+    """MiKTeX installs missing packages on its own unless told not to; TeX Live has no such flag."""
+    try:
+        r = subprocess.run([exe, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           stdin=subprocess.DEVNULL, timeout=15)
+        return b"MiKTeX" in (r.stdout or b"")
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def latex_command(engine, exe, src, outdir):
+    """The command that builds ``src`` into ``outdir``: no shell escape, nothing downloaded
+    (tectonic: its local cache only; MiKTeX: its package installer off)."""
+    if engine == "tectonic":
+        return [exe, "--untrusted", "--only-cached", "--chatter", "minimal", "--outdir", str(outdir), str(src)]
+    cmd = [exe, "-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", "-output-directory=" + str(outdir)]
+    if _is_miktex(exe):
+        cmd.append("--disable-installer")
+    return cmd + [str(src)]
+
+
+def _latex_error(engine, stdout, stderr, logfile):
+    """The first useful line of a failed build, for the notes."""
+    text = (stderr or b"").decode("utf-8", "replace") + "\n" + (stdout or b"").decode("utf-8", "replace")
+    try:
+        text += "\n" + Path(logfile).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        pass
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    low = text.lower()
+    if engine == "tectonic" and any(m in low for m in TECTONIC_MISSING):
+        return LATEX_NOT_CACHED
+    for ln in lines:
+        if ln.startswith("!") or ln.lower().startswith("error"):
+            return ln[:160]
+    return lines[0][:160] if lines else ""
+
+
+def compile_latex(src, pdf, engine, exe, timeout=LATEX_TIMEOUT_S):
+    """Build ``src`` with one LaTeX engine in a temp folder, then move the PDF into place.
+    xelatex and lualatex run twice (the "page X of Y" footer needs the second pass);
+    tectonic reruns on its own. Returns (ok, detail)."""
+    src, pdf = Path(src), Path(pdf)
+    work = Path(tempfile.mkdtemp(prefix="indelible-tex-"))
+    try:
+        job = work / "sheet.tex"
+        shutil.copyfile(str(src), str(job))
+        cmd = latex_command(engine, exe, job, work)
+        for _ in range(1 if engine == "tectonic" else 2):
+            r = subprocess.run(cmd, cwd=str(work), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               stdin=subprocess.DEVNULL, timeout=timeout)
+            if r.returncode != 0:
+                break
+        out = work / "sheet.pdf"
+        if r.returncode != 0 or not pdf_complete(out):
+            msg = _latex_error(engine, r.stdout, r.stderr, work / "sheet.log")
+            return False, "%s failed%s" % (engine, ": " + msg if msg else "")
+        os.replace(str(out), str(pdf))
+        return True, "compiled with %s" % engine
+    except subprocess.TimeoutExpired:
+        return False, "%s timed out" % engine
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, "%s failed (%s)" % (engine, type(exc).__name__)
+    finally:
+        shutil.rmtree(str(work), ignore_errors=True)
+
+
+def _shell_quote(path):
+    return '"%s"' % path if any(c.isspace() for c in path) else path
+
+
+def _which_any(names):
+    for n in names:
+        if shutil.which(n):
+            return n
+    return None
+
+
+def latex_setup(platform=None):
+    """What doctor offers when no LaTeX engine works, as data. Nothing here is ever run by
+    the scripts: Claude asks the learner, and runs ``install`` only after their yes.
+
+    ``engine``: the engine found (or None). ``install``: a one-line command for this computer's
+    package manager, or None (then ``how`` points to the install page). ``warmup``: tectonic
+    downloads its packages on its first build, which every sheet build refuses (``-C``), so
+    after installing, one build without ``-C`` fetches them; doctor fills in the file to build.
+    """
+    platform = platform or sys.platform
+    engines = find_latex_engines()
+    engine = engines[0][0] if engines else None
+    install, how = None, "see https://tectonic-typesetting.github.io/en-US/install.html"
+    if not engines:
+        manager = _which_any(["brew"]) if platform == "darwin" else _which_any(
+            ["scoop", "conda", "mamba"] if os.name == "nt" or platform.startswith("win")
+            else ["brew", "conda", "mamba", "pacman"])
+        install = {"brew": "brew install tectonic", "scoop": "scoop install tectonic",
+                   "conda": "conda install -c conda-forge tectonic",
+                   "mamba": "mamba install -c conda-forge tectonic",
+                   "pacman": "sudo pacman -S tectonic"}.get(manager)
+        if install:
+            how = "about 30 MB, then a one-time download of the LaTeX packages its sheets use"
+    return {"engine": engine, "install": install, "how": how,
+            "warmup": "tectonic --untrusted --chatter minimal --outdir {dir} {file}"}
+
+
 def print_html_to_pdf(html_path, pdf, exe=None, timeout=RENDER_TIMEOUT_S):
     """Chrome/Chromium/Edge headless ``--print-to-pdf``. Returns (ok, detail)."""
     exe = exe or find_chrome()
@@ -1156,9 +2055,45 @@ SAMPLE_SPEC = {
 }
 
 
+SAMPLE_LATEX_SPEC = {
+    "v": 1, "id": "doctor-test", "type": "theory", "subject": "test", "title": "Test sheet: $\\int x^{2}\\,dx$",
+    "est_min": 1, "tools": "none",
+    "items": [{"n": 1, "topic": "T01", "layer": "procedural", "op": "test",
+               "text": "Ação · Ñandú · Γειά σου · x² ≤ 3 → √9 = 3 ✓ `code`\n\n$$\\frac{a}{b} \\qquad \\sum_{i=1}^{n} i$$",
+               "asks": [{"id": "1a", "label": "Answer, $x =$", "check": True, "check_hint": "Put $x$ back in."}]}],
+    "blocks": [], "terms": [],
+    "theory": {"floor": ["$x^{n}$"], "words": [{"term": "$\\mathbb{R}$", "gloss": "", "def": "$\\mathcal{A}$"}],
+               "sections": [{"kind": "worked", "title": "$e^{x}$", "body": "| a | $b$ |\n|---|---|\n| $\\tfrac{1}{2}$ | 2 |"},
+                            {"kind": "rule", "title": "Rule", "body": "$$\\int_{0}^{1} \\sqrt{x}\\,dx$$"},
+                            {"kind": "warning", "title": "Warning", "body": "```\nx = 1\n```"}],
+               "pages": None},
+    "least_sure": False,
+}
+# Maths at every size the template uses (and the sizes of their scripts), so one build of the
+# sample fetches every font a sheet can need: tectonic downloads only what a build touches.
+LATEX_SAMPLE_SIZES = "".join(
+    "{\\%s $0123456789+-=()[]|/.,;:!x^{2}_{i}{}^{(3)} \\frac{a}{b} \\int \\sum \\sqrt{x} \\mathbb{R} "
+    "\\mathcal{A} \\mathfrak{g} \\boldsymbol{x} \\checkmark \\le \\cdot \\to \\infty \\{\\}$ "
+    "$\\displaystyle \\frac{12}{(x+3)} \\int_{0}^{1} \\sum_{i=1}^{n} \\left( \\frac{a}{b} \\right)$ "
+    "\\textsuperscript{2}\\textsubscript{2} \\texttt{a} \\textit{a} \\textbf{a}}\\par\n" % size
+    for size in ("tiny", "scriptsize", "footnotesize", "small", "normalsize", "large", "Large", "LARGE", "huge"))
+
+
+def latex_sample_source():
+    """The LaTeX source doctor test-compiles and offers as tectonic's one-time warm-up."""
+    src = render_latex(SAMPLE_LATEX_SPEC, date="2026-01-01")
+    return src.replace("\\label{indelible-last-page}", "{\\boldmath $x$}\\par\n" + LATEX_SAMPLE_SIZES
+                       + "\\label{indelible-last-page}", 1)
+
+
 def _test_backend(name, exe):
     tmp = Path(tempfile.mkdtemp(prefix="indelible-render-test-"))
     try:
+        if name in LATEX_ENGINES:
+            src = tmp / "test.tex"
+            fio.write_text(src, latex_sample_source(), backup=False)
+            ok, detail = compile_latex(src, tmp / "test.pdf", name, exe)
+            return ok, "test compile passed" if ok else detail
         if name == "typst":
             src = tmp / "test.typ"
             fio.write_text(src, render_typst(SAMPLE_SPEC), backup=False)
@@ -1177,22 +2112,34 @@ def _test_backend(name, exe):
 def detect_backends(quick=False):
     """One row per renderer, in chain order, each ``{"name","found","ok","detail","path"}``.
 
-    ``ok`` comes from a real test compile of the shipped template (typst) or a
+    ``ok`` comes from a real test compile of the shipped template (LaTeX, typst) or a
     real test print of the shipped HTML template (Chrome/Chromium/Edge). With
-    ``quick`` the programs are only looked up. LaTeX engines are reported but
-    never ``ok`` in v0.1. ``html`` and ``md`` always work.
+    ``quick`` the programs are only looked up. Once one LaTeX engine passes, the
+    others are not compiled (the build uses the first that works). ``html`` and
+    ``md`` always work.
     """
     rows = []
+    found = dict(find_latex_engines())
+    latex_ok = False
+    for eng in LATEX_ENGINES:
+        path = found.get(eng)
+        if not path:
+            rows.append({"name": eng, "found": False, "ok": False, "detail": "not found", "path": None})
+            continue
+        if quick:
+            ok, detail = True, "found (not test-compiled)"
+        elif latex_ok:
+            ok, detail = True, "found (not test-compiled: an engine above works)"
+        else:
+            ok, detail = _test_backend(eng, path)
+        latex_ok = latex_ok or ok
+        rows.append({"name": eng, "found": True, "ok": ok, "detail": detail, "path": path})
     typst = find_typst()
     if typst:
         ok, detail = (True, "found (not test-compiled)") if quick else _test_backend("typst", typst)
         rows.append({"name": "typst", "found": True, "ok": ok, "detail": detail, "path": typst})
     else:
         rows.append({"name": "typst", "found": False, "ok": False, "detail": "not found", "path": None})
-    for eng in LATEX_ENGINES:
-        path = shutil.which(eng)
-        rows.append({"name": eng, "found": bool(path), "ok": False,
-                     "detail": "found; LaTeX sheets arrive in v0.2" if path else "not found", "path": path})
     chrome = find_chrome()
     if chrome:
         ok, detail = (True, "found (not test-printed)") if quick else _test_backend("chrome", chrome)
@@ -1206,9 +2153,19 @@ def detect_backends(quick=False):
     return rows
 
 
+def backend_name(row_name):
+    """A detect_backends row -> the backend it serves: each LaTeX engine serves ``latex``."""
+    return "latex" if row_name in LATEX_ENGINES else row_name
+
+
 def working_backends(quick=False):
     """Names of the backends that work here, in chain order."""
-    return [r["name"] for r in detect_backends(quick=quick) if r.get("ok") and r["name"] in BACKENDS]
+    out = []
+    for r in detect_backends(quick=quick):
+        name = backend_name(r["name"])
+        if r.get("ok") and name in BACKENDS and name not in out:
+            out.append(name)
+    return out
 
 
 def backend_order(fmt=None, preferred=None):
@@ -1231,7 +2188,7 @@ def render_sheet(spec, out_dir, base, fmt=None, preferred=None, date=None, tools
     """Render through the chain. Returns ``{"backend", "files", "notes"}``.
 
     ``files`` lists the printable output first, then its kept source
-    (``.typ`` or ``.html``) when the output is a PDF.
+    (``.tex``, ``.typ`` or ``.html``) when the output is a PDF.
     """
     if fmt not in (None,) + FORMATS:
         from lib import UsageError
@@ -1242,7 +2199,28 @@ def render_sheet(spec, out_dir, base, fmt=None, preferred=None, date=None, tools
     kw = {"date": date, "tools": tools, "lang": lang, "profile": profile, "reference_sheet": reference_sheet,
           "sheet_code": sheet_code, "answer_form": answer_form}
     for b in backend_order(fmt, preferred):
-        if b == "typst":
+        if b == "latex":
+            engines = find_latex_engines()
+            if not engines:
+                notes.append("no LaTeX engine found")
+                continue
+            src, pdf = out_dir / (base + ".tex"), out_dir / (base + ".pdf")
+            fio.write_text(src, render_latex(spec, **kw), backup=False)
+            missing = None
+            for eng, exe in engines:
+                ok, detail = compile_latex(src, pdf, eng, exe)
+                if ok:
+                    return {"backend": "latex", "files": [pdf, src], "notes": notes}
+                if eng == "tectonic" and LATEX_NOT_CACHED in detail:
+                    missing = exe
+                    detail = ("tectonic lacks LaTeX files this sheet needs (a one-time download). With the "
+                              "learner's yes run: %s, then build again"
+                              % latex_setup()["warmup"].replace("tectonic", _shell_quote(exe), 1).format(
+                                  dir=_shell_quote(str(out_dir)), file=_shell_quote(str(src))))
+                notes.append(detail)
+            if missing is None:
+                _unlink(src)   # kept when tectonic only lacks files: the note's command builds it
+        elif b == "typst":
             exe = find_typst()
             if not exe:
                 notes.append("typst not found")

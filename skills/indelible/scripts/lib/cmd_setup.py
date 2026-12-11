@@ -325,9 +325,9 @@ def fallback_backends(quick=False):
     else:
         rows.append({"name": "typst", "found": False, "ok": False, "detail": "not found", "path": None})
     for eng in LATEX_ENGINES:
-        path = shutil.which(eng)
+        path = None if os.environ.get("INDELIBLE_NO_LATEX") else shutil.which(eng)
         rows.append({"name": eng, "found": bool(path), "ok": False,
-                     "detail": "found; LaTeX sheets arrive in v0.2" if path else "not found", "path": path})
+                     "detail": "found (its test compile needs lib.render)" if path else "not found", "path": path})
     chromes = _chrome_candidates()
     if chromes:
         exe = chromes[0]
@@ -382,10 +382,53 @@ def detect_renderers(quick=False):
 
 
 def first_working_backend(rows):
+    """The backend to record: a working LaTeX engine records ``latex`` (sheet build tries each engine)."""
     for r in rows:
-        if r.get("ok") and r.get("name") not in LATEX_ENGINES:
-            return r["name"]
+        if r.get("ok"):
+            return "latex" if r.get("name") in LATEX_ENGINES else r["name"]
     return None
+
+
+def latex_offer(rows, ws=None, quick=False):
+    """What to offer when no LaTeX engine works, or None when one does. Doctor only reports it:
+    Claude asks the learner once and runs a command only after their yes (teach.md section 7).
+
+    ``step`` is ``install`` (no engine: ``install`` is a command for this computer's package
+    manager, or None with ``how`` naming the install page) or ``warmup`` (tectonic is there but
+    hasn't fetched its packages: ``warmup`` builds a sample sheet once, which downloads them;
+    every sheet build after that runs offline). The sample is written to the workspace's
+    ``.indelible/latex-warmup.tex`` (or a temp folder before init); never with ``--quick``.
+    """
+    if any(r.get("ok") and r.get("name") in LATEX_ENGINES for r in rows):
+        return None
+    try:
+        from lib import render
+    except Exception:
+        return None
+    setup = render.latex_setup()
+    tectonic = next((r for r in rows if r.get("name") == "tectonic" and r.get("found")), None)
+    offer = {"step": "warmup" if tectonic else "install", "install": None if tectonic else setup["install"],
+             "how": setup["how"], "warmup": None}
+    if tectonic is None and any(r.get("found") for r in rows if r.get("name") in LATEX_ENGINES):
+        offer["how"] = ("the LaTeX found here lacks packages the sheets use; tectonic fetches its own: "
+                        + offer["how"])
+    if quick:
+        return offer
+    try:
+        folder = ws.state_dir if ws is not None else Path(tempfile.gettempdir())
+        fio.ensure_dir(folder)
+        sample = folder / "latex-warmup.tex"
+        fio.write_text(sample, render.latex_sample_source(), backup=False)
+        exe = tectonic.get("path") if tectonic else "tectonic"
+        cmd = setup["warmup"].format(dir=_quote(str(folder)), file=_quote(str(sample)))
+        offer["warmup"] = cmd.replace("tectonic", _quote(exe), 1) if tectonic else cmd
+    except (OSError, IndelibleError):
+        pass
+    return offer
+
+
+def _quote(path):
+    return '"%s"' % path if any(c.isspace() for c in path) else path
 
 
 def _ws_writable(ws):
@@ -460,6 +503,7 @@ def cmd_doctor(args):
 
     rows, source_r = detect_renderers(quick=args.quick)
     backend = first_working_backend(rows)
+    latex = latex_offer(rows, ws=ws, quick=args.quick)
     recorded = False
     if ws and backend and not args.quick and ws_info["writable"]:
         try:
@@ -476,7 +520,7 @@ def cmd_doctor(args):
     toolchains = detect_toolchains()
     report = {
         "python": ver, "python_ok": py_ok, "platform": sys.platform, "workspace": ws_info,
-        "timezone": tz_info, "renderers": rows, "renderer_source": source_r, "backend": backend,
+        "timezone": tz_info, "renderers": rows, "renderer_source": source_r, "backend": backend, "latex": latex,
         "backend_recorded": recorded, "toolchains": toolchains, "quick": bool(args.quick), "warnings": warnings,
     }
     if args.json:
@@ -504,6 +548,15 @@ def cmd_doctor(args):
         if r.get("path") and r["ok"]:
             extra += " (%s)" % r["path"]
         _out("    %s  %s%s" % (r["name"].ljust(width), state, (": " + extra) if extra else ""))
+    if latex:
+        if latex["step"] == "warmup":
+            _out("  LaTeX       tectonic has not fetched its packages yet (a one-time download, then offline). "
+                 "Offer it; on a yes run: %s" % (latex["warmup"] or "doctor without --quick prints the command"))
+        elif latex["install"]:
+            _out("  LaTeX       none: sheets print with typeset maths once tectonic is installed (%s). "
+                 "Offer it; on a yes run: %s, then doctor again" % (latex["how"], latex["install"]))
+        else:
+            _out("  LaTeX       none: sheets print with typeset maths once tectonic is installed: %s" % latex["how"])
     found = [n for n in TOOLCHAINS if toolchains.get(n)]
     _out("  Toolchains  %s (on PATH; none was run)" % (", ".join(found) if found else "none of " + ", ".join(TOOLCHAINS)))
     if backend:

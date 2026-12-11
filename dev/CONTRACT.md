@@ -20,7 +20,7 @@ Privacy: this repository is public. Every example uses the synthetic learners A�
 - two-way calendar reconciliation;
 - a scheduling solver (in v0.1, Claude proposes blocks and `plan check` validates them);
 - scheduled tasks, plugin wrapper skills and pin/unpin;
-- LaTeX templates, KaTeX, the dashboard and migrate tooling in the CLI.
+- KaTeX in HTML sheets, the dashboard and migrate tooling in the CLI. (LaTeX sheets arrived in v0.1.8: §7.4.)
 
 ## 2. Repository layout
 
@@ -37,7 +37,7 @@ skills/indelible/
                 cmd_sheet.py lint.py render.py cmd_plan.py ics.py cmd_ledger.py cmd_stats.py
   assets/workspace/   root-CLAUDE.md subject-CLAUDE.md agent-instructions.md indelible.json subject.json gitignore
   agents/openai.yaml
-  assets/templates/   typ/sheet.typ  html/sheet.html  md/sheet.md   (one template per format; the sheet type switches sections)
+  assets/templates/   tex/sheet.tex  typ/sheet.typ  html/sheet.html  md/sheet.md   (one template per format; the sheet type switches sections)
   assets/prompts/builder.md
   assets/lists/sense_seed.txt
 tests/        test_*.py (unittest; run: python3 -m unittest discover -s tests)
@@ -377,8 +377,9 @@ Invoke as `python3 <skill>/scripts/indelible.py <command> ...`. Every command ac
 
 - **`doctor [--json] [--quick]`**
   - Reports: the Python version; whether the workspace is writable; whether it sits inside a cloud-synced folder (a path containing `OneDrive`, `iCloud`, `Mobile Documents` or `Dropbox`, which triggers a warning); and the time zone.
-  - **Renderers:** `typst` on PATH (a real test compile of a 3-line file into a temp dir); `tectonic`, `xelatex` or `lualatex` on PATH; and Chrome, Chromium or Edge at the usual paths for printing HTML to PDF (also test-printed if found).
-  - Records the first working backend in `indelible.json.render` when a workspace exists.
+  - **Renderers:** `tectonic`, `xelatex` or `lualatex` on PATH (a real test compile of the sample sheet; once one passes the others are not compiled); `typst` on PATH (a real test compile); and Chrome, Chromium or Edge at the usual paths for printing HTML to PDF (also test-printed if found).
+  - Records the first working backend in `indelible.json.render` when a workspace exists (`latex` for any working LaTeX engine).
+  - **`latex`** (in `--json`; a `LaTeX` line in text): `null` when an engine works, else what to offer: `step` `install` (no engine: `install` is a one-line command for the computer's package manager, `brew`, `scoop`, `conda`/`mamba` or `pacman`, or null with `how` naming the install page) or `warmup` (tectonic is there but has not fetched its packages: `warmup` builds the sample sheet once, which downloads them; it writes the sample to `.indelible/latex-warmup.tex`, or a temp folder before init, and not with `--quick`). Doctor never runs either command: Claude offers it once and runs it only after the learner's yes.
   - `--quick` checks presence only: no test compile, no test print, and nothing is recorded.
   - **Toolchains:** whether `cargo`, `rustc`, `go`, `node`, `javac`, `gcc`, `python3` and `py` are on PATH (`toolchains` in `--json`, name → true or false). Presence only: none is ever run, so nothing can start a download.
   - Exit 0.
@@ -562,6 +563,7 @@ For a rounded number, `check` also gives the tolerance the check holds to, the s
   | L12 taught operations | On `drills`: every item with origin `new` has an `op` (case-insensitive) that a sheet of its topic of type `theory`, `external`, `example` or `repair`, not `void`, has shown: the `op` of one of its items, or an entry of a `worked` section's `ops` (a section's ops count for every topic on that sheet). A topic with no such sheet is skipped (taught by a tutor, or migrated). On `theory`, `external`, `example` and `repair`, every item has an `op` |
   | L13 meaning box | On `theory`: when any item's `layer` is `procedural`, `conceptual` or `code`, `theory.sections` has a section of kind `meaning` |
   | L14 scaffolds | No item has a `scaffold` on `cold`, `mixed`, `diagnostic`, `mock`, `checkpoint`, `probe` or `words`; on `drills`, none on either of the last two items of a block |
+  | L15 maths markup | Every `$$` in a visible text is closed on its line; no `\(` or `\[` delimiter is left to print as text; the inside of each `$...$` and `$$...$$` passes `render.math_problem`: balanced braces, no `^^`, no internal (`@`) command, none that reads or writes a file, defines or redefines, changes category codes or reaches the engine (`\input`, `\write`, `\def`, `\newcommand`, `\catcode`, `\csname`, `\directlua`, …), and `\begin`/`\end` only for the matrix and alignment environments (`pmatrix`, `cases`, `aligned`, …). |
 
   WARN rules:
   - W1: a formula character (`=`) appears in a block title;
@@ -614,7 +616,7 @@ For a rounded number, `check` also gives the tolerance the check holds to, the s
 - **theory sheets:** a rules box starting *Read this sheet, then do the pencil questions at the end with it open. The drills that follow are closed book.*; floor box, words (with glosses), sections in order, the pencil questions, and a final line *Send me your pencil answers and keep this sheet open until I've marked them. Then put it away and tell me “closed”. The drills come on their own sheet.* (`external` sheets end with the same line; `example` sheets with *Close this sheet now, then go back to your question.*);
 - **page footer:** `page X of Y` where the backend supports it.
 
-Unicode maths only (no LaTeX) in v0.1. Fonts: typst uses its bundled defaults with a fallback list (`"Noto Serif", "Libertinus Serif", "New Computer Modern"`); HTML uses a system serif stack.
+**Renderer chain:** LaTeX (`tectonic`, `xelatex`, `lualatex`, the first that builds) → `typst` → Chrome/Chromium/Edge printing the HTML → HTML → Markdown; `sheet build` tries the recorded backend first. LaTeX runs with no shell escape; tectonic with `--untrusted --only-cached`, MiKTeX with its installer off, so a build downloads nothing. **Maths:** any visible text may hold LaTeX maths, `$...$` inline and `$$...$$` displayed, on one line, never inside code; an opening `$` is followed by a non-space, a closing one follows a non-space and is not followed by a digit ("$5 and $10" stays text), and `\$` is a literal dollar. LaTeX typesets it; HTML and typst print a Unicode reading (`1/(3x³)`); Markdown keeps the source. A theory paragraph of displayed maths only is set in a shaded box. **Tables:** a paragraph of `| a | b |` lines, a `|---|` second line making the first its header. Fonts: LaTeX uses Times New Roman, else TeX Gyre Termes; typst its bundled defaults with a fallback list (`"Noto Serif", "Libertinus Serif", "New Computer Modern"`); HTML a system serif stack.
 
 ### 7.5 Grading and learning (`cmd_grade.py`, `cmd_learning.py`)
 

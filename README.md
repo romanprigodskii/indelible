@@ -4,7 +4,7 @@
 
 `indelible` is a skill for Claude, ChatGPT Work and Codex that runs your self-study like a strict, organised tutor. It interviews you once, plans backwards from your deadline, puts sessions in your calendar, teaches from sheets you read and then close, drills you on paper, re-tests everything cold two days later, and keeps an honest record of what you actually know.
 
-> **Status: v0.1.7 (early).** Originally built for Claude Code, now adapted for ChatGPT Work and Codex. The Python tests cover the shared engine and workspace adapters; live model behaviour on each surface still needs testing.
+> **Status: v0.1.8 (early).** Originally built for Claude Code, now adapted for ChatGPT Work and Codex. The Python tests cover the shared engine and workspace adapters; live model behaviour on each surface still needs testing.
 
 ## The method
 
@@ -154,23 +154,25 @@ A typical week from then on:
 ## Your data
 
 - **Plain files in a folder you choose.** Everything is kept as JSON, JSONL and Markdown files that you can open. Nothing is stored inside the skill's own folder.
-- **The scripts make no network calls.** A browser they start to print PDF sheets runs with its network access blocked. Calendar events are written only after you've seen them and said yes, unless you chose to let the assistant move a missed session within 24 hours. Your conversation, uploaded records and files read by the assistant are processed by the provider of the host you use (OpenAI or Anthropic). For programming subjects, your own build tool may download your project's declared dependencies when your tests run. Details: [PRIVACY.md](PRIVACY.md).
+- **The scripts make no network calls.** A LaTeX engine they start uses only what is already on your computer, and a browser they start to print PDF sheets runs with its network access blocked. Calendar events are written only after you've seen them and said yes, unless you chose to let the assistant move a missed session within 24 hours. Your conversation, uploaded records and files read by the assistant are processed by the provider of the host you use (OpenAI or Anthropic). For programming subjects, your own build tool may download your project's declared dependencies when your tests run. Details: [PRIVACY.md](PRIVACY.md).
 - **Answer keys stay hidden until you've attempted a sheet.** Keys are sealed in a separate folder when a sheet is built, and they open only after your attempt (a photo or your typed answers) is filed.
 - **Deleting.** Your record is plain files in one folder, and deleting that folder removes it all. Deleting just one subject's folder removes most of that subject, but in v0.1 some traces stay in shared files; [PRIVACY.md](PRIVACY.md#deleting-your-data) explains. The scripts never delete your data on their own. A `forget` command that previews what it removes is planned for v0.2 and isn't available yet.
 - **Optional local history.** You can keep the folder under git; the `.gitignore` it comes with keeps answer keys, your answers, photos of your work and the inbox out of it.
 
 ## What it runs, writes and sends
 
-Everything the plugin's scripts do is readable source in this repository, and the plugin downloads and installs nothing while it runs. Beyond the scripts, Claude runs a few commands that the skill's instructions spell out; they are listed below too. In Claude Code's default permission mode, you are asked before any command that no permission rule allows.
+Everything the plugin's scripts do is readable source in this repository, and the plugin downloads and installs nothing while it runs. The one exception is yours to approve: at setup, if no LaTeX engine is installed, Claude offers once to install tectonic for typeset maths and runs the install only after your yes (below). Beyond the scripts, Claude runs a few commands that the skill's instructions spell out; they are listed below too. In Claude Code's default permission mode, you are asked before any command that no permission rule allows.
 
 **What it runs**
 
 - **Its own Python scripts:** `skills/indelible/scripts/indelible.py` and the `lib/` folder beside it, standard library only.
 - **Optional programs, only if they are already on your computer:**
-  - `typst`, to make PDF sheets.
+  - `tectonic`, `xelatex` or `lualatex`, to make PDF sheets with typeset maths (the first that works). They run with shell escape off; tectonic runs with `--untrusted --only-cached`, so a build never downloads anything, and MiKTeX with its package installer off.
+  - Otherwise `typst`, to make PDF sheets.
   - Otherwise, an installed Chrome, Chromium or Edge in headless mode, to print a sheet to PDF. It runs with a throwaway profile that is deleted afterwards and a mock keychain, so it never touches your saved passwords or your system keychain. Its network access is blocked: its background services (updates, sync, safe-browsing lists) are switched off, all its traffic goes to a proxy address that doesn't exist, and no host name resolves. The page it prints is a local file with no external fonts, scripts or images. (When run as root on Linux, as in a container, it adds the `--no-sandbox` flag that Chromium needs there.)
   - `sips` (built into macOS) or `heif-convert` (elsewhere, if installed), to turn iPhone HEIC photos into JPEG.
-  - When `doctor` checks your setup, it makes a one-page test PDF with typst and with the browser, if it finds them, in a temporary folder that it then deletes.
+  - When `doctor` checks your setup, it makes a one-page test PDF with the LaTeX engine, typst and the browser, if it finds them, in a temporary folder that it then deletes.
+- **Installing tectonic, only after your yes.** If `doctor` finds no LaTeX engine, it prints an install command for your package manager (`brew install tectonic`, `scoop install tectonic`, `conda install -c conda-forge tectonic` or `sudo pacman -S tectonic`; otherwise a link to the install page). Claude asks once and runs it only if you say yes. tectonic then fetches the LaTeX packages the sheets use in one build of a sample sheet (`doctor` prints that command too, and writes the sample to `.indelible/latex-warmup.tex`), also only after your yes. Every sheet build after that runs offline. Say no and sheets print through typst or the browser as before.
 - **An isolated helper agent** writes each practice sheet and its answer key to files, so the answers never pass through your chat. The host must provide this capability; without it, use external exercises. If you choose local history at setup, the assistant runs `git init` in your study folder and never adds a remote.
 - **Programming subjects only:** to mark your code, Claude copies your files to a temporary folder, adds the hidden tests and runs them with your own compiler or test tool (for example `cargo test`) under a 60-second limit. When the helper agent builds a programming sheet, it runs its own reference solution and tests the same way, in a temporary folder of its own, to check the answer key. Your project is never changed. Your tool may download the dependencies your project declares, as it would if you ran it yourself.
 - **`migrate` (importing a study folder you've been running by hand):** v0.1 has no script command for it. Claude runs two short Python programs written out in [`references/migrate.md`](skills/indelible/references/migrate.md): one copies the files you name into your study folder and records a SHA-256 hash of each, and one checks the copies against those hashes. To read a mistakes file that also holds the right answers, Claude writes a few lines of Python that print it with the answers replaced by `[hidden]`. Your original folder is only read, never changed.
@@ -194,7 +196,7 @@ Everything the plugin's scripts do is readable source in this repository, and th
 
 **What it sends**
 
-- **Nothing, from the scripts.** They make no network requests: there is no `urllib`, `http`, `requests` or similar in them. The only use of Python's `socket` module is reading your computer's name for the study folder's write lock. A browser they start to print a PDF has its network access blocked (see [What it runs](#what-it-runs-writes-and-sends)). There are no analytics, no telemetry and no update checks, and nothing is sent to the author.
+- **Nothing, from the scripts.** They make no network requests: there is no `urllib`, `http`, `requests` or similar in them. The only use of Python's `socket` module is reading your computer's name for the study folder's write lock. A browser they start to print a PDF has its network access blocked, and a LaTeX build uses only its local files (see [What it runs](#what-it-runs-writes-and-sends)); the one download, installing tectonic and its packages, happens only after your yes. There are no analytics, no telemetry and no update checks, and nothing is sent to the author.
 - **Your calendar,** only through a calendar connector you have added to Claude yourself, and only if you choose it at setup. Claude shows you the changes and writes them only after your yes (or, if you choose that option, moves a missed session within 24 hours and tells you afterwards), then reads back what it wrote. With your yes, it may also read your busy times for the next 14 days to find free slots. Without a connector, you get a local `.ics` file to import yourself.
 - **Your conversation** with Claude is processed as usual, under your agreement with Anthropic.
 
