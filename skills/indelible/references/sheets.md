@@ -10,7 +10,7 @@ Load this for anything that builds, renders, issues, files or marks a sheet. Mar
 4. The Least-sure line
 5. Don'ts
 6. Building a sheet
-7. The checker: rules L1–L14
+7. The checker: rules L1–L15
 8. What the learner gets
 9. Keys
 10. Evidence
@@ -92,13 +92,13 @@ A builder subagent writes every sheet that has answers, so no answer enters this
 - **Ids:** `<subject>-<type>-NN` (`ielts-cold-05`), a theory and its drills sharing a stem, `<subject>-<stem>-NN-<type>` (`ielts-headings-01-theory`, `ielts-headings-01-drills`); a new id takes the next free NN.
 - **No isolated agent tool:** keyed sheets can't be built safely; say so once, offer `external` pages from the learner's book, and label results `[unverified]`. Do not generate keys in the main conversation or claim that hiding a chat message seals them.
 
-## 7. The checker: rules L1–L14
+## 7. The checker: rules L1–L15
 
-`ind sheet lint <s> <id> --budget-min N` prints one PASS, FAIL or WARN line per rule and exits 1 on any FAIL; `ind sheet build` needs a PASS, and a builder `FAILED` line names each failing rule with its reason. The rules and their fixes are builder.md's "The checker" (L1 structure, L2 check lines, L3 unlabelled, L4 terms, L5 budget, L6 drill blocks, L7 cold validity, L8 key leak, L9 Least-sure, L10 check hints, L11 worked case first, L12 taught operations, L13 meaning box, L14 scaffolds; W1–W8 warn). Never show rule codes to a plain-vocabulary learner.
+`ind sheet lint <s> <id> --budget-min N` prints one PASS, FAIL or WARN line per rule and exits 1 on any FAIL; `ind sheet build` needs a PASS, and a builder `FAILED` line names each failing rule with its reason. The rules and their fixes are builder.md's "The checker" (L1 structure, L2 check lines, L3 unlabelled, L4 terms, L5 budget, L6 drill blocks, L7 cold validity, L8 key leak, L9 Least-sure, L10 check hints, L11 worked case first, L12 taught operations, L13 meaning box, L14 scaffolds, L15 maths markup; W1–W8 warn). Never show rule codes to a plain-vocabulary learner.
 
 ## 8. What the learner gets
 
-`ind sheet build <s> <id>` uses the backend `ind doctor` recorded, or tries **typst** (PDF), **Chrome, Chromium or Edge, headless** (PDF from the HTML), a **print-ready HTML page**, then **Markdown** on screen.
+`ind sheet build <s> <id>` uses the backend `ind doctor` recorded, or tries **LaTeX** (typeset maths), **typst**, headless **Chrome, Chromium or Edge**, a **print-ready HTML page**, then **Markdown**.
 
 - Files land in `<subject>/sheets/YYYY-MM/<id>.<ext>`, source beside them; `--format html` suits a phone (persona B), `--format md` an editor (persona D).
 - Hand-over: "Your 2-day recheck, sheet IELTS-07, is ready: sheets/2026-10/ielts-cold-05.pdf. Print it or open it on screen, and answer on paper." Use a real downloadable or absolute file link on hosts that need it. No printer: read on screen, answer in a notebook, first line the sheet code and the start time, then the answers numbered as on the sheet. A file that won't open: paste its text unchanged; a pasted theory sheet stays in the conversation, so its drills go in a new conversation (Claude Code: `/clear`; ChatGPT/Codex: a new chat) or a later session (Law 2).

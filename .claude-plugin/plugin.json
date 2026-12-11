@@ -1,7 +1,7 @@
 {
   "name": "indelible",
   "displayName": "indelible",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "A self-study tutor: onboarding, diagnostics, closed-sheet sessions, 2-day cold rechecks, spaced mistake review and calendar planning. For Claude Code, ChatGPT Work and Codex; other chats use manual records.",
   "author": { "name": "romanprigodskii", "url": "https://github.com/romanprigodskii" },
   "homepage": "https://github.com/romanprigodskii/indelible",

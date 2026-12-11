@@ -500,10 +500,10 @@ class TypstAndMarkdownTests(Base):
 class BackendTests(Base):
     def test_detect_backends_quick_lists_the_chain(self):
         rows = render.detect_backends(quick=True)
-        self.assertEqual([r["name"] for r in rows], ["typst", "tectonic", "xelatex", "lualatex", "chrome", "html", "md"])
+        self.assertEqual([r["name"] for r in rows], ["tectonic", "xelatex", "lualatex", "typst", "chrome", "html", "md"])
         by = dict((r["name"], r) for r in rows)
         self.assertTrue(by["html"]["ok"] and by["md"]["ok"])
-        self.assertFalse(by["xelatex"]["ok"], "LaTeX sheets arrive in v0.2")
+        self.assertFalse(by["xelatex"]["ok"], "INDELIBLE_NO_LATEX hides the engines in tests")
         for r in rows:
             self.assertEqual(set(r), {"name", "found", "ok", "detail", "path"})
         self.assertEqual(render.working_backends(quick=True)[-2:], ["html", "md"])
@@ -511,10 +511,11 @@ class BackendTests(Base):
     def test_backend_order(self):
         self.assertEqual(render.backend_order("md"), ["md"])
         self.assertEqual(render.backend_order("html", preferred="typst"), ["html"])
-        self.assertEqual(render.backend_order("pdf", preferred="html"), ["typst", "chrome", "html", "md"])
-        self.assertEqual(render.backend_order(None, preferred="html"), ["html", "typst", "chrome", "md"])
-        self.assertEqual(render.backend_order(None, preferred="chrome"), ["chrome", "typst", "html", "md"])
-        self.assertEqual(render.backend_order(None, preferred="bogus"), ["typst", "chrome", "html", "md"])
+        self.assertEqual(render.backend_order("pdf", preferred="html"), ["latex", "typst", "chrome", "html", "md"])
+        self.assertEqual(render.backend_order(None, preferred="html"), ["html", "latex", "typst", "chrome", "md"])
+        self.assertEqual(render.backend_order(None, preferred="chrome"), ["chrome", "latex", "typst", "html", "md"])
+        self.assertEqual(render.backend_order(None, preferred="latex"), ["latex", "typst", "chrome", "html", "md"])
+        self.assertEqual(render.backend_order(None, preferred="bogus"), ["latex", "typst", "chrome", "html", "md"])
 
     def test_pdf_request_falls_back_to_html_when_no_pdf_backend_works(self):
         with mock.patch.object(render, "find_typst", return_value=None), \

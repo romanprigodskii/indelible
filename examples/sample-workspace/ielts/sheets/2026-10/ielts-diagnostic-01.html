@@ -106,6 +106,13 @@
   table.grid th, table.grid td { border: 1px solid var(--rule); padding: 1.5mm 2mm; text-align: left; }
   table.grid th { font-weight: 700; }
   table.grid td { height: 9mm; }
+  /* Maths (a Unicode reading of the spec's maths; the LaTeX backend typesets it) and tables */
+  .math { font-style: normal; }
+  .math.display { display: block; text-align: center; margin: 2mm 0; }
+  table.info { border-collapse: collapse; margin: 2mm auto 3mm; break-inside: avoid; }
+  table.info th, table.info td { padding: 1.2mm 3mm; text-align: left; vertical-align: middle; }
+  table.info th { font-weight: 400; border-bottom: 1px solid var(--rule); }
+  table.info th + th, table.info td + td { border-left: 1px solid var(--rule); }
   /* Code: verbatim, indentation kept, monospace */
   pre.code {
     font-family: var(--mono); font-size: 10.5pt; line-height: 1.4; white-space: pre; overflow-x: auto;

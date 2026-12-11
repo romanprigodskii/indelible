@@ -1,0 +1,114 @@
+% indelible sheet template (XeLaTeX or LuaLaTeX; tectonic runs XeTeX).
+% scripts/lib/render.py fills the body. Learner text arrives escaped; only maths is passed
+% through, after lint L15 and the renderer's own check (math_problem). No dollar sign may
+% appear in this file except the body placeholder (Python's string.Template reads it).
+% Look: Times, light shaded boxes and no frames, a warm colour for warnings.
+\documentclass[11pt,a4paper]{article}
+\usepackage{fontspec}
+\IfFontExistsTF{Times New Roman}{\setmainfont{Times New Roman}}{%
+  \IfFontExistsTF{TeX Gyre Termes}{\setmainfont{TeX Gyre Termes}}{}}
+\IfFontExistsTF{Menlo}{\setmonofont{Menlo}[Scale=MatchLowercase]}{%
+  \IfFontExistsTF{DejaVu Sans Mono}{\setmonofont{DejaVu Sans Mono}[Scale=MatchLowercase]}{}}
+\usepackage{amsmath,amssymb}
+\usepackage[a4paper,margin=1.5cm,bottom=2cm]{geometry}
+\usepackage{xcolor}
+\usepackage{parskip}
+\usepackage{mdframed}
+\usepackage{needspace}   % \needspace{h}: a new page when less than h is left (headings, kept questions)
+\usepackage{array}
+\usepackage{newunicodechar}
+
+\definecolor{accent}{HTML}{1F4E79}
+\definecolor{light}{HTML}{F2F4F7}
+\definecolor{warn}{HTML}{8C3B00}
+\definecolor{muted}{HTML}{555555}
+\definecolor{boxline}{HTML}{8A939C}
+
+\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{4pt}\setlength{\belowdisplayskip}{4pt}
+\setlength{\abovedisplayshortskip}{2pt}\setlength{\belowdisplayshortskip}{2pt}
+\renewcommand{\arraystretch}{1.5}
+\sloppy
+
+% Unicode maths written as text (x², ≤, →, ✓) in glyphs every font here has.
+\newunicodechar{⁰}{\textsuperscript{0}}\newunicodechar{¹}{\textsuperscript{1}}
+\newunicodechar{²}{\textsuperscript{2}}\newunicodechar{³}{\textsuperscript{3}}
+\newunicodechar{⁴}{\textsuperscript{4}}\newunicodechar{⁵}{\textsuperscript{5}}
+\newunicodechar{⁶}{\textsuperscript{6}}\newunicodechar{⁷}{\textsuperscript{7}}
+\newunicodechar{⁸}{\textsuperscript{8}}\newunicodechar{⁹}{\textsuperscript{9}}
+\newunicodechar{⁺}{\textsuperscript{+}}\newunicodechar{⁻}{\textsuperscript{\textminus}}
+\newunicodechar{⁼}{\textsuperscript{=}}\newunicodechar{⁽}{\textsuperscript{(}}
+\newunicodechar{⁾}{\textsuperscript{)}}\newunicodechar{ⁿ}{\textsuperscript{n}}
+\newunicodechar{ⁱ}{\textsuperscript{i}}\newunicodechar{ˣ}{\textsuperscript{x}}
+\newunicodechar{₀}{\textsubscript{0}}\newunicodechar{₁}{\textsubscript{1}}
+\newunicodechar{₂}{\textsubscript{2}}\newunicodechar{₃}{\textsubscript{3}}
+\newunicodechar{₄}{\textsubscript{4}}\newunicodechar{₅}{\textsubscript{5}}
+\newunicodechar{₆}{\textsubscript{6}}\newunicodechar{₇}{\textsubscript{7}}
+\newunicodechar{₈}{\textsubscript{8}}\newunicodechar{₉}{\textsubscript{9}}
+\newunicodechar{ₙ}{\textsubscript{n}}\newunicodechar{ᵢ}{\textsubscript{i}}
+\newunicodechar{−}{\ensuremath{-}}\newunicodechar{≤}{\ensuremath{\le}}
+\newunicodechar{≥}{\ensuremath{\ge}}\newunicodechar{≠}{\ensuremath{\ne}}
+\newunicodechar{≈}{\ensuremath{\approx}}\newunicodechar{≡}{\ensuremath{\equiv}}
+\newunicodechar{∼}{\ensuremath{\sim}}\newunicodechar{∝}{\ensuremath{\propto}}
+\newunicodechar{±}{\ensuremath{\pm}}\newunicodechar{∓}{\ensuremath{\mp}}
+\newunicodechar{×}{\ensuremath{\times}}\newunicodechar{÷}{\ensuremath{\div}}
+\newunicodechar{⋅}{\ensuremath{\cdot}}\newunicodechar{∘}{\ensuremath{\circ}}
+\newunicodechar{→}{\ensuremath{\to}}\newunicodechar{←}{\ensuremath{\leftarrow}}
+\newunicodechar{↔}{\ensuremath{\leftrightarrow}}\newunicodechar{⇒}{\ensuremath{\Rightarrow}}
+\newunicodechar{⇔}{\ensuremath{\Leftrightarrow}}\newunicodechar{↦}{\ensuremath{\mapsto}}
+\newunicodechar{↑}{\ensuremath{\uparrow}}\newunicodechar{↓}{\ensuremath{\downarrow}}
+\newunicodechar{∞}{\ensuremath{\infty}}\newunicodechar{∂}{\ensuremath{\partial}}
+\newunicodechar{∇}{\ensuremath{\nabla}}\newunicodechar{∫}{\ensuremath{\int}}
+\newunicodechar{∑}{\ensuremath{\sum}}\newunicodechar{∏}{\ensuremath{\prod}}
+\newunicodechar{√}{\ensuremath{\surd}}\newunicodechar{∈}{\ensuremath{\in}}
+\newunicodechar{∉}{\ensuremath{\notin}}\newunicodechar{⊂}{\ensuremath{\subset}}
+\newunicodechar{⊆}{\ensuremath{\subseteq}}\newunicodechar{∪}{\ensuremath{\cup}}
+\newunicodechar{∩}{\ensuremath{\cap}}\newunicodechar{∅}{\ensuremath{\emptyset}}
+\newunicodechar{∀}{\ensuremath{\forall}}\newunicodechar{∃}{\ensuremath{\exists}}
+\newunicodechar{∧}{\ensuremath{\wedge}}\newunicodechar{∨}{\ensuremath{\vee}}
+\newunicodechar{⊕}{\ensuremath{\oplus}}\newunicodechar{⊥}{\ensuremath{\perp}}
+\newunicodechar{∥}{\ensuremath{\parallel}}\newunicodechar{∠}{\ensuremath{\angle}}
+\newunicodechar{⟨}{\ensuremath{\langle}}\newunicodechar{⟩}{\ensuremath{\rangle}}
+\newunicodechar{⌊}{\ensuremath{\lfloor}}\newunicodechar{⌋}{\ensuremath{\rfloor}}
+\newunicodechar{⌈}{\ensuremath{\lceil}}\newunicodechar{⌉}{\ensuremath{\rceil}}
+\newunicodechar{‖}{\ensuremath{\Vert}}\newunicodechar{⋯}{\ensuremath{\cdots}}
+\newunicodechar{ℝ}{\ensuremath{\mathbb{R}}}\newunicodechar{ℕ}{\ensuremath{\mathbb{N}}}
+\newunicodechar{ℤ}{\ensuremath{\mathbb{Z}}}\newunicodechar{ℚ}{\ensuremath{\mathbb{Q}}}
+\newunicodechar{✓}{\ensuremath{\checkmark}}\newunicodechar{✗}{\ensuremath{\times}}
+
+% Shaded boxes: formulas, the rules, the floor, the failure gate (a warm rule on its left).
+\newenvironment{nbox}{\begin{mdframed}[backgroundcolor=light,linewidth=0pt,innertopmargin=6pt,
+  innerbottommargin=6pt,innerleftmargin=10pt,innerrightmargin=10pt,skipabove=6pt,skipbelow=4pt]}{\end{mdframed}}
+\newenvironment{rulesbox}{\begin{nbox}\small}{\end{nbox}}
+\newenvironment{gatebox}{\begin{mdframed}[backgroundcolor=light,topline=false,bottomline=false,
+  rightline=false,linewidth=2.5pt,linecolor=warn,innertopmargin=5pt,innerbottommargin=5pt,
+  skipabove=6pt,skipbelow=6pt]\bfseries}{\end{mdframed}}
+\newenvironment{codebox}{\begin{mdframed}[backgroundcolor=light,linewidth=0pt,innertopmargin=5pt,
+  innerbottommargin=5pt,skipabove=4pt,skipbelow=4pt]\ttfamily\small\raggedright\noindent}{\end{mdframed}}
+
+\makeatletter
+\def\ps@sheet{\def\@oddhead{}\def\@evenhead{}%
+  \def\@oddfoot{\hfil{\footnotesize\color{muted}page \thepage\ of \pageref{indelible-last-page}}\hfil}%
+  \let\@evenfoot\@oddfoot}
+\makeatother
+\pagestyle{sheet}
+
+\newcommand{\sect}[1]{\par\needspace{5\baselineskip}\medskip\noindent{\large\bfseries #1}\par\nopagebreak\smallskip}
+\newcommand{\warnsect}[1]{\par\needspace{5\baselineskip}\medskip\noindent{\large\bfseries\color{warn}#1}\par\nopagebreak\smallskip}
+\newcommand{\fillin}[1]{\rule[-1pt]{#1}{0.4pt}}
+\newcommand{\writeline}[1]{\par\noindent #1\ \hrulefill\rule{0pt}{1.7em}\par}
+\newcommand{\checkline}{\par\noindent Check:\ \hrulefill\rule{0pt}{1.7em}\par}
+\newcommand{\hint}[1]{\par\vspace{-4pt}{\footnotesize\color{muted}#1}\par}
+\newcommand{\asklabel}[2]{\par\noindent\textbf{#1}\enspace #2\par}
+\newcommand{\answerbox}[1]{\par\nopagebreak\noindent{\setlength{\fboxrule}{0.5pt}\setlength{\fboxsep}{0pt}%
+  \fcolorbox{boxline}{white}{\begin{minipage}[t][#1][t]{\dimexpr\linewidth-1pt\relax}\mbox{}\end{minipage}}}\par}
+\newenvironment{qitem}[1]{\begin{list}{}{\setlength{\leftmargin}{2em}\setlength{\labelwidth}{1.6em}%
+  \setlength{\labelsep}{0.4em}\setlength{\itemsep}{0pt}\setlength{\topsep}{6pt}\setlength{\parsep}{5pt}}%
+  \item[\textbf{#1}]\relax}{\end{list}}
+\newenvironment{tightlist}{\begin{list}{\textbullet}{\setlength{\leftmargin}{1.2em}\setlength{\labelwidth}{0.8em}%
+  \setlength{\labelsep}{0.4em}\setlength{\itemsep}{1pt}\setlength{\topsep}{2pt}\setlength{\parsep}{0pt}}}{\end{list}}
+
+\begin{document}
+$body
+\label{indelible-last-page}
+\end{document}

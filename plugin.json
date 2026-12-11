@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "indelible",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "A self-study tutor: diagnostics, closed-sheet sessions, cold rechecks, spaced mistake review and calendar planning. Works with Claude, ChatGPT Work and Codex; ordinary chats use manual records.",
   "author": { "name": "romanprigodskii", "url": "https://github.com/romanprigodskii" },
   "homepage": "https://github.com/romanprigodskii/indelible",

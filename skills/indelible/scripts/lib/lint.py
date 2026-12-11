@@ -1,4 +1,4 @@
-"""The sheet checker: rules L1-L14 and warnings W1-W8 (CONTRACT section 7.4).
+"""The sheet checker: rules L1-L15 and warnings W1-W8 (CONTRACT section 7.4).
 
 ``check(spec, ctx)`` is pure: it takes the visible spec and a context dict and
 returns one result per rule, in order. ``gather(ws, subject, spec, row)``
@@ -72,6 +72,13 @@ practice sheets: a measuring or mixed sheet is question, box and check line
 only. On drills, a block's last two items print only the box, so the block
 shows whether the working now happens unprompted.
 
+L15 checks the maths markup (render.py's module docstring): every ``$$`` is closed, no
+``\\(`` or ``\\[`` delimiters print as text, and the inside of each ``$...$`` passes
+``render.math_problem`` (no command that reads or writes a file, redefines anything or
+reaches the engine; balanced braces; only the matrix and alignment environments). The
+checks that read words (L4, L8, W5, W8) read maths as the learner sees it, through
+``render.plain_text``; L8 reads the source too.
+
 The key is read in-process for L8 only. Nothing from it is ever returned or
 printed: an L8 FAIL names the question (ask) ids, never the text.
 
@@ -86,13 +93,13 @@ from lib import LISTS_DIR, dates, learning
 from lib import io as fio
 from lib import render
 
-RULES = ["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11", "L12", "L13", "L14",
+RULES = ["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11", "L12", "L13", "L14", "L15",
          "W1", "W2", "W3", "W4", "W5", "W6", "W7", "W8"]
 TITLES = {
     "L1": "structure", "L2": "check lines", "L3": "unlabelled", "L4": "terms", "L5": "budget",
     "L6": "drill blocks", "L7": "cold validity", "L8": "key leak", "L9": "least-sure",
     "L10": "check hints", "L11": "worked case first", "L12": "taught operations", "L13": "meaning box",
-    "L14": "scaffolds",
+    "L14": "scaffolds", "L15": "maths markup",
     "W1": "formula in block title", "W2": "sentences after their numbers",
     "W3": "checks on new topics", "W4": "worked check", "W5": "reading time", "W6": "meaning box",
     "W7": "recheck operations", "W8": "terms used before",
@@ -493,7 +500,7 @@ def _raw_term_texts(spec):
         for sec in th.get("sections") or []:
             if isinstance(sec, dict):
                 texts += [sec.get("title"), sec.get("body")]
-    return [_s(x) for x in texts if _s(x).strip()]
+    return [render.plain_text(x) for x in texts if _s(x).strip()]
 
 
 def _taught(w, spec, ctx, texts):
@@ -635,7 +642,7 @@ def reading_words(spec):
     for sec in th.get("sections") or []:
         if isinstance(sec, dict):
             texts += [_s(sec.get("title")), _s(sec.get("body"))]
-    return sum(len(t.split()) for t in texts)
+    return sum(len(render.plain_text(t).split()) for t in texts)
 
 
 def over_budget_fix(stype):
@@ -857,8 +864,11 @@ def _l8(spec, ctx):
     key = ctx.get("key")
     if not isinstance(key, dict):
         return "FAIL", "no sealed key on file for this sheet"
-    visible = [_norm(x) for x in render.visible_texts(spec)]
-    stems = set(_norm(it.get("text")) for it in _items(spec) if _s(it.get("text")).strip())
+    # Each text as written and as the learner reads its maths: "$x^{3}$" is seen as "x³".
+    raw = render.visible_texts(spec)
+    visible = [_norm(x) for x in raw] + [_norm(render.plain_text(x)) for x in raw if render.has_math(x)]
+    stem_texts = [it.get("text") for it in _items(spec) if _s(it.get("text")).strip()]
+    stems = set(_norm(x) for x in stem_texts) | set(_norm(render.plain_text(x)) for x in stem_texts)
     others = [v for v in visible if v not in stems]
     labels = choice_labels([it.get("text") for it in _items(spec)])
     passage = _passage_asks(spec)
@@ -1201,6 +1211,57 @@ def _l14(spec, ctx):
     return "PASS", "working printed on item %s, faded before each block ends" % _listed(with_sc)
 
 
+def _labelled_texts(spec):
+    """``[(where, text)]`` for every learner-visible text of the spec, named for an L15 message."""
+    out = [("the title", spec.get("title"))]
+    for i, b in enumerate(spec.get("blocks") or [], start=1):
+        if isinstance(b, dict):
+            out.append(("block title %d" % i, b.get("title")))
+    for it in _items(spec):
+        where = "item %s" % _s(it.get("n"))
+        out.append((where, it.get("text")))
+        out += [(where, t) for t in render.scaffold_texts(it.get("scaffold"))]
+        for a in _asks(it):
+            out += [("question %s" % _s(a.get("id")), a.get("label")), ("question %s" % _s(a.get("id")), a.get("check_hint"))]
+    th = spec.get("theory")
+    if isinstance(th, dict):
+        out += [("the floor box", f) for f in (th.get("floor") or [])]
+        for w in th.get("words") or []:
+            if isinstance(w, dict):
+                out += [("the words box", w.get(k)) for k in ("term", "gloss", "def")]
+        for i, sec in enumerate(th.get("sections") or [], start=1):
+            if isinstance(sec, dict):
+                out += [("theory section %d" % i, sec.get("title")), ("theory section %d" % i, sec.get("body"))]
+        out.append(("the pages line", th.get("pages")))
+    return [(w, _s(t)) for w, t in out if _s(t).strip()]
+
+
+def _l15(spec, ctx):
+    """Maths is written $...$ (inline) or $$...$$ (displayed), on one line, and is safe to typeset."""
+    problems = []
+    for where, text in _labelled_texts(spec):
+        for line in strip_code(text).split("\n"):
+            ranges = render.math_ranges(line)
+            rest = line
+            for a, b, _, _ in reversed(ranges):
+                rest = rest[:a] + rest[b:]
+            if "$$" in rest.replace("\\$", ""):
+                problems.append("%s: a $$ with no closing $$ on its line" % where)
+            elif re.search(r"\\[(\[]", rest):
+                problems.append("%s: maths in \\( \\) or \\[ \\] prints as text; write $...$ or $$...$$" % where)
+            for _, _, _, src in ranges:
+                why = render.math_problem(src)
+                if why:
+                    problems.append("%s: %s" % (where, why))
+    if problems:
+        unique = sorted(set(problems), key=problems.index)
+        more = len(unique) - MAX_LISTED
+        return "FAIL", "; ".join(unique[:MAX_LISTED]) + ("; and %d more" % more if more > 0 else "")
+    if any(render.has_math(t) for _, t in _labelled_texts(spec)):
+        return "PASS", "maths markup is closed and safe to typeset"
+    return "PASS", "no maths"
+
+
 def _w4(spec, ctx):
     if spec.get("type") not in WORKED_CHECK_TYPES:
         return "PASS", "not a theory or repair sheet"
@@ -1264,7 +1325,7 @@ def _w2(spec, ctx):
 
 
 CHECKS = {"L1": _l1, "L2": _l2, "L3": _l3, "L4": _l4, "L5": _l5, "L6": _l6, "L7": _l7,
-          "L8": _l8, "L9": _l9, "L10": _l10, "L11": _l11, "L12": _l12, "L13": _l13, "L14": _l14,
+          "L8": _l8, "L9": _l9, "L10": _l10, "L11": _l11, "L12": _l12, "L13": _l13, "L14": _l14, "L15": _l15,
           "W1": _w1, "W2": _w2, "W3": _w3, "W4": _w4, "W5": _w5, "W6": _w6, "W7": _w7, "W8": _w8}
 
 
